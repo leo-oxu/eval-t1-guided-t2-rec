@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from t1t2 import evaluate, metrics, recon
-from t1t2.fft import fft2c as np_fft2c
+from t1t2.fft import fft2c as np_fft2c, kspace_to_rss
 from t1t2.m4raw import index_files, subject_files
 from t1t2.preprocess import process_subject
 
@@ -109,10 +109,12 @@ def test_metrics():
 # evaluation protocol + baselines on a processed (synthetic) subject
 # --------------------------------------------------------------------------
 def test_reference():
-    rss = np.arange(3 * 2 * 1 * 1, dtype=np.float32).reshape(3, 2, 1, 1)
-    assert np.allclose(evaluate.reference(rss, 0), rss[1:].mean(0))
-    assert np.allclose(evaluate.reference(rss, 1), rss[[0, 2]].mean(0))
-    assert np.allclose(evaluate.reference(rss, 2, n_ref=1), rss[0])
+    img = np.arange(6 * 2 * 1 * 1, dtype=np.float32).reshape(6, 2, 1, 1)   # 6 reps, as in test
+    assert np.allclose(evaluate.reference(img[:3], 0), img[1:3].mean(0))
+    assert np.allclose(evaluate.reference(img[:3], 1), img[[0, 2]].mean(0))
+    assert np.allclose(evaluate.reference(img[:3], 2, n_ref=1), img[0])
+    assert np.allclose(evaluate.reference(img, 0), img[[1, 2]].mean(0))            # default N_REF = 2
+    assert np.allclose(evaluate.reference(img, 0, n_ref=None), img[1:].mean(0))    # all others
 
 
 def test_case_normalisation(processed_val):
@@ -121,14 +123,38 @@ def test_case_normalisation(processed_val):
     assert case["kspace"].shape == (2, 4, 256, 256) and case["target"].shape == (2, 256, 256)
     assert case["mask"].sum() == round(195 / 4)
     assert not case["kspace"][..., ~case["mask"]].any()               # only sampled lines
-    assert np.allclose(np.percentile(case["zf"].reshape(2, -1), 99, axis=1), 1, atol=1e-3)
+    # scale = 99th pct of the zero-filled RSS of the input (unchanged in v0.2)
+    zf_rss = kspace_to_rss(case["kspace"])
+    assert np.allclose(np.percentile(zf_rss.reshape(2, -1), 99, axis=1), 1, atol=1e-3)
     assert np.allclose(case["target"] * case["scale"][:, None, None], sub["target"], rtol=1e-5)
-    assert np.allclose(sub["target"], sub["t2_rss"][1:].mean(0))
-    # zero-filled image recomputed with the torch code matches the numpy one
-    zf_t = recon.zero_filled_rss(torch.from_numpy(case["kspace"])).numpy()
+    # references: magnitude means of t2_sense (SENSE), 2 other reps; all others on val = same
+    assert np.allclose(sub["target"], sub["t2_sense"][1:].mean(0))
+    assert np.allclose(sub["target_all"], sub["target"])
+    assert np.allclose(case["full_single_rep"] * case["scale"][:, None, None], sub["t2_sense"][0], rtol=1e-5)
+    # zero-filled baseline = |A^H y|; the torch code matches the numpy one
+    zf_t = recon.zero_filled_sense(torch.from_numpy(case["kspace"]), torch.from_numpy(case["maps"])).numpy()
     assert np.allclose(zf_t, case["zf"], atol=1e-4)
-    rand = evaluate.undersample(sub, R=4, kind="rand", seed=0)
+    op = recon.SenseOp(torch.from_numpy(case["maps"]), torch.from_numpy(case["mask"]))
+    assert np.allclose(op.adjoint(torch.from_numpy(case["kspace"])).abs().numpy(), case["zf"], atol=1e-4)
+    # random masks: seed from MASK_SEEDS[split] unless given
+    rand = evaluate.undersample(sub, R=4, kind="rand")
+    assert rand["seed"] == evaluate.MASK_SEEDS["val"] == 999
+    assert (rand["mask"] == evaluate.make_mask(sub["pe_acquired"], 4, "rand", 999)).all()
     assert rand["mask"].sum() == case["mask"].sum() and (rand["mask"] != case["mask"]).any()
+    assert evaluate.undersample(sub, R=4, kind="rand", seed=0)["seed"] == 0
+    assert case["seed"] is None                                       # equispaced: no seed
+
+
+def test_score_refs(processed_val):
+    sub = evaluate.load_subject(processed_val, rep=1, n_ref=1)
+    case = evaluate.undersample(sub, R=4)
+    assert np.allclose(sub["target"], sub["t2_sense"][0])            # first other rep only
+    assert np.allclose(sub["target_all"], sub["t2_sense"][[0, 2]].mean(0))
+    a = evaluate.score(case["zf"], case, method="zero_filled")
+    b = evaluate.score(case["zf"], case, ref="target_all", method="zero_filled")
+    assert a[0]["ref"] == "target" and b[0]["ref"] == "target_all" and a[0]["ssim"] != b[0]["ssim"]
+    with pytest.raises(ValueError):
+        evaluate.score(case["zf"], case, ref="t2_rss")
 
 
 def test_fista_tv_beats_zero_filled(processed_val):
@@ -141,7 +167,7 @@ def test_fista_tv_beats_zero_filled(processed_val):
     single = recon.fista_tv_case(case, lams[1], n_iter=40, n_inner=5)  # batched == one at a time
     assert np.allclose(single, preds[1], atol=1e-3 * preds[1].max())
     rows_tv = evaluate.score(preds[1], case, method="fista_tv", lam=lams[1])
-    assert {"scan_id", "split", "rep", "mask", "R", "slice", "method", "lam"} <= set(rows_tv[0])
+    assert {"scan_id", "split", "rep", "mask", "R", "ref", "slice", "method", "lam"} <= set(rows_tv[0])
     assert rows_tv[0]["scan_id"] == "2022020101" and rows_tv[0]["split"] == "val"
     mean = lambda rows, k: np.mean([r[k] for r in rows])
     assert mean(rows_tv, "ssim") > mean(rows_zf, "ssim") + 0.05
@@ -180,3 +206,15 @@ def test_check_subject_file(processed_val, tmp_path):
         f.attrs["n_acs"] = 16
     assert any("n_acs=16" in p for p in evaluate.check_subject_file(bad))
     assert evaluate.check_subject_file(tmp_path / "nope.h5")[0].startswith("cannot open")
+    shutil.copy(processed_val, bad)                                   # a pre-0.2 file
+    with h5py.File(bad, "a") as f:
+        del f["t2_sense"]
+    assert any("add_t2_sense" in p for p in evaluate.check_subject_file(bad))
+
+
+def test_fista_convergence_check(processed_val):
+    from t1t2 import checks
+    case = evaluate.undersample(evaluate.load_subject(processed_val, rep=0), R=8)
+    out = checks.fista_convergence(case, 1e-2, n_iter=10, n_inner=3, sl=slice(0, 1))
+    assert out["R"] == 8 and out["gap_at_n_iter"] >= 0        # monotone FISTA
+    assert out["ssim_change"] == pytest.approx(out["ssim_at_2n_iter"] - out["ssim_at_n_iter"])

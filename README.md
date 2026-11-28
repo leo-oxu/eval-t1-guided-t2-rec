@@ -11,7 +11,8 @@ Everything runs in Google Colab. The notebooks in `notebooks/` are the only thin
 | 01 | `01_data_audit` | Download M4Raw, check zero-padded lines, FFT convention, split, T1–T2 shift | CPU | ready |
 | 02 | `02_preprocess` | Coil maps, masks, references, T1 guide, alignment → one file per subject | GPU | ready |
 | 03 | `03_classical_baselines` | Zero-filled and FISTA-TV at every R, λ tuned on validation, metric code | GPU | ready |
-| 04 | `04_train` | One training notebook for every learned model, driven by a config cell | GPU | to do |
+| 03b | `03b_scale_check` | Diagnostics behind the reference choice: RSS vs SENSE scale, phase stability across repetitions (val only) | CPU | ready |
+| 04 | `T2_only`, `T1_assisted` | MoDL without / with T1; generated from one template, differ only in `USE_T1`; code in `t1t2/modl.py` | GPU | ready |
 | 05 | `05_evaluate_main` | Test-set runs for E1 and E2 | GPU | to do |
 | 06 | `06_robustness` | E3–E6: misaligned, wrong, blank or noisy T1 | GPU | to do |
 | 07 | `07_figures_stats` | Wilcoxon tests, all figures and tables | CPU | to do |
@@ -51,9 +52,10 @@ Every method is scored the same way, so its rows can be stacked with the classic
 
 | Module | What it fixes |
 | --- | --- |
-| [`t1t2/evaluate.py`](t1t2/evaluate.py) | input = one T2 repetition; target = mean RSS of the other repetitions; per-slice normalisation by the 99th percentile of the zero-filled input (no leakage); masks; ACS-aligned T1 |
+| [`t1t2/evaluate.py`](t1t2/evaluate.py) | input = one T2 repetition; target = magnitude mean of the SENSE-combined images (`t2_sense`) of 2 other repetitions (`target_all`: all others); zero-filled baseline = \|Aᴴy\|; noise reference `full_single_rep` = `t2_sense` of the input repetition; per-slice normalisation by the 99th percentile of the zero-filled RSS of the input (no leakage); masks (random-mask seeds 999 val / 1234 test); ACS-aligned T1 |
 | [`t1t2/metrics.py`](t1t2/metrics.py) | SSIM / PSNR / NRMSE inside the head mask, per slice, with fixed settings (7×7 window, data range = target max in the mask) |
-| [`t1t2/recon.py`](t1t2/recon.py) | the 4-coil forward model `A = M F S` in PyTorch (`SenseOp`), zero-filled RSS, FISTA-TV |
+| [`t1t2/recon.py`](t1t2/recon.py) | the 4-coil forward model `A = M F S` in PyTorch (`SenseOp`), zero-filled \|Aᴴy\|, FISTA-TV |
+| [`t1t2/modl.py`](t1t2/modl.py) | MoDL with or without T1: config, dataset (built by `evaluate`), training with resume, evaluation rows in the `classical_val.csv` format |
 
 Scoring a model on one subject:
 
@@ -69,6 +71,8 @@ for R in (4, 6, 8, 10):
 
 Use the same subjects, `rep=0` and the same masks as notebook 03. To pass the Week 3 checkpoint, MoDL must clearly beat FISTA-TV in `metrics/classical_summary.csv`.
 
+**Why SENSE references (code version 0.2).** On the 30 validation subjects RSS was 23% brighter than the SENSE combination in the darkest third of the head but only 2% in the brightest (noise bias), and the repetitions are not phase-stable (median phase difference ≈ 90°), so references are magnitude means of SENSE images. Results made with the earlier RSS references belong in `metrics/archive_rss/`.
+
 ## Tests
 
-`python -m pytest tests -q` checks the data pipeline (`tests/test_core.py`) and the Week 2 code: forward model, FISTA-TV, metrics and the evaluation protocol (`tests/test_baselines.py`), on a small synthetic dataset in the M4Raw file format (`tests/synth.py`).
+`python -m pytest tests -q` checks the data pipeline (`tests/test_core.py`), the Week 2 code: forward model, FISTA-TV, metrics and the evaluation protocol (`tests/test_baselines.py`), and MoDL (`tests/test_modl.py`), on a small synthetic dataset in the M4Raw file format (`tests/synth.py`).

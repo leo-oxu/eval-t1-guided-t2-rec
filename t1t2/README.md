@@ -78,7 +78,8 @@ Sizes: `S` = 18 slices, `C` = 4 coils, `P` = T2 repetitions (**3 in train and va
 | `t2_kspace` | `[P, S, C, 256, A]` | complex64 | Fully sampled T2 k-space of every repetition, **acquired lines only** |
 | `pe_acquired` | `[256]` | bool | Which of the 256 phase-encode lines those `A` columns are (lines 30–224) |
 | `t2_maps_f16` | `[P, S, C, 256, 256, 2]` | float16 | ESPIRiT coil maps, real and imaginary parts in the last axis. Estimated from the 12 ACS lines of that repetition only |
-| `t2_rss` | `[P, S, 256, 256]` | float32 | Fully sampled root-sum-of-squares image of each repetition; build targets from these |
+| `t2_rss` | `[P, S, 256, 256]` | float32 | Fully sampled root-sum-of-squares image of each repetition (kept for comparison; the head mask and shifts come from it) |
+| `t2_sense` | `[P, S, 256, 256]` | float32 | Fully sampled SENSE-combined magnitude \|Σ_c conj(S_c)·ifft2c(k_c)\| of each repetition, with that repetition's stored maps; **build targets from these** (added in code version 0.2) |
 | `t1_avg` | `[S, 256, 256]` | float32 | T1 guide: magnitude mean of the first 3 T1 repetitions. **Not aligned** |
 | `t1_rep1` | `[S, 256, 256]` | float32 | T1 guide from one repetition (experiment E5). Not aligned |
 | `head_mask` | `[S, 256, 256]` | bool | Foreground mask for the loss and metrics. It covers the whole head, scalp included; it is not a skull-stripped brain mask |
@@ -86,14 +87,23 @@ Sizes: `S` = 18 slices, `C` = 4 coils, `P` = T2 repetitions (**3 in train and va
 | `shift_acs` | `[P, 2]` | float32 | The same shift estimated from each repetition's 12 ACS lines only. **Use for val and test** |
 | `shift_per_slice` | `[S, 2]` | float32 | Per-slice version of `shift_full`, for diagnostics |
 
-File attributes: `scan_id`, `split`, `n_acs` (12), `t1_reps` (3), `code_version`, `espirit`.
+File attributes: `scan_id`, `split`, `n_acs` (12), `t1_reps` (3), `code_version`, `espirit`, and `t2_sense_code_version` on files that got `t2_sense` added afterwards.
+
+**Files made before version 0.2 have no `t2_sense`.** Add it once, in place, to every file (and the mini copy, whose tar is rebuilt), from Colab after the setup cell:
+
+```python
+from t1t2.add_t2_sense import main
+main("/content/drive/MyDrive/t1t2")   # prints one line per file and "files changed: N"; safe to rerun
+```
+
+Until then `read_subject` stops with a message saying so.
 
 Things to know:
 
-- **Conventions.** Centred, orthonormal FFT (`t1t2.fft.fft2c` / `ifft2c`, identical to fastMRI). The k-space centre is phase-encode line 128. Coil maps satisfy Σ|S|² = 1 in every pixel, so the magnitude of a coil-combined image is directly comparable to an RSS image.
+- **Conventions.** Centred, orthonormal FFT (`t1t2.fft.fft2c` / `ifft2c`, identical to fastMRI). The k-space centre is phase-encode line 128. Coil maps satisfy Σ|S|² = 1 in every pixel, so a coil-combined (SENSE) magnitude has the same scale as an RSS image where the signal is strong; where it is weak RSS is brighter, because noise adds to it (about 23% in the darkest third of the head on validation). That is why references use `t2_sense`.
 - **Normalisation: none is applied.** Everything is stored in the scanner's original units; RSS image values reach roughly 100 and vary between subjects. Normalise in the dataloader. To avoid leakage, compute the scale from the undersampled input only, for example the 99th percentile of the zero-filled RSS image of each slice, and divide both the k-space and the target by it. Normalise T1 by its own 99th percentile.
-- **Targets are magnitude images.** The repetitions are not phase-stable, so references are averaged in magnitude (RSS), not as complex data. Agreed rule: input = repetition `k`, target = mean of `t2_rss` over the other repetitions, rotating `k` for 3× training data.
-- **Test subjects have 6 repetitions.** How many of them form the test reference is not decided yet; the files keep all 6.
+- **Targets are magnitude means of SENSE images.** The repetitions are not phase-stable (median phase difference ≈ 90° on validation), so they are never averaged as complex data. Agreed rule: input = repetition `k`, target = mean of `t2_sense` over 2 other repetitions (the first ones), rotating `k` for 3× training data. Use `t1t2.evaluate`, which builds it.
+- **Test subjects have 6 repetitions.** The main test target uses 2 of the other 5, like train and val; `target_all` (all 5) is reported as a secondary reference.
 - **T1 must be shifted before use.** Apply `t1t2.align.apply_shift(t1, shift)`, or let `read_subject` do it.
 
 ## 4. Loading
@@ -112,7 +122,8 @@ d = read_subject(f"{DATA_ROOT}/processed/train/2022061001.h5", rep=rep,
 
 d["kspace"]       # [n, 4, 256, 256] complex64   fully sampled k-space of this repetition
 d["maps"]         # [n, 4, 256, 256] complex64
-d["t2_rss"]       # [P, n, 256, 256] float32     all repetitions
+d["t2_rss"]       # [P, n, 256, 256] float32     all repetitions (RSS)
+d["t2_sense"]     # [P, n, 256, 256] float32     all repetitions (SENSE magnitude)
 d["t1"]           # [n, 256, 256] float32        averaged T1, already shifted
 d["t1_rep1"]      # [n, 256, 256] float32        single-repetition T1, already shifted
 d["head_mask"]    # [n, 256, 256] bool
@@ -121,8 +132,8 @@ d["shift"]        # [2] the shift that was applied
 
 mask = masks.equispaced_mask(d["pe_acquired"], R=6)             # [256] bool
 kspace_us = d["kspace"] * mask                                  # undersampled input
-others = [r for r in range(d["t2_rss"].shape[0]) if r != rep]
-target = d["t2_rss"][others].mean(axis=0)                       # [n, 256, 256]
+others = [r for r in range(d["t2_sense"].shape[0]) if r != rep]
+target = d["t2_sense"][others[:2]].mean(axis=0)                 # [n, 256, 256]; or use t1t2.evaluate
 ```
 
 ## 5. Undersampling masks: generate them on the fly

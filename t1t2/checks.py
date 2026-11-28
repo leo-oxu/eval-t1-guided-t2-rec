@@ -7,19 +7,16 @@ import itertools
 import numpy as np
 
 from . import evaluate
-from .coils import coil_combine
+from .coils import coil_combine, sense_magnitude  # noqa: F401  (sense_magnitude kept here for notebook 03b)
 from .fft import ifft2c
 from .preprocess import read_subject
 
 
-def sense_magnitude(kspace: np.ndarray, maps: np.ndarray) -> np.ndarray:
-    """|sum_c conj(S_c) * ifft2c(k_c)|: [S, C, H, W] k-space and maps -> [S, H, W]."""
-    return np.abs((np.conj(maps) * ifft2c(kspace)).sum(axis=-3)).astype(np.float32)
-
-
 def scale_check(path, rep: int = 0, n_ref: int = 2, R: float = 6) -> tuple[list[dict], dict]:
     """Score the fully sampled RSS and SENSE images of ``rep`` against the
-    reference (mean RSS of ``n_ref`` other reps) and compare their intensities.
+    reference of ``n_ref`` other reps and compare their intensities. (Before
+    code version 0.2 the reference was an RSS mean, which is what notebook 03b
+    section 3 reported; it is now the SENSE-magnitude mean.)
 
     Both images are divided by the same per-slice scale every method gets
     (``evaluate.undersample`` at ``R``). SSIM, PSNR, NRMSE and the ratios are
@@ -92,3 +89,40 @@ def phase_check(path, reps=(0, 1, 2)) -> dict:
     out["coherence_bright"] = float(np.abs(x[:, bright].mean(axis=0)).mean() / mag[bright].mean())
     out["map0_maxphase_deg"] = float(np.degrees(np.abs(np.angle(np.stack(map0)[:, hm])).max()))
     return out
+
+
+def fista_convergence(case: dict, lam: float, n_iter: int, n_inner: int, sl=slice(None),
+                      device="cpu") -> dict:
+    """How settled FISTA-TV is after ``n_iter`` iterations, for one case and lam.
+
+    Runs 2 * n_iter iterations on the slices ``sl`` of ``case`` (from
+    ``evaluate.undersample``) and compares iteration n_iter with 2 * n_iter:
+
+    gap_at_n_iter : objective(n_iter) / objective(2 n_iter) - 1, objective
+                    summed over the slices (MFISTA is monotone, so >= 0)
+    ssim_change   : mean SSIM over the slices (against ``case["target"]``,
+                    inside the head mask) at 2 n_iter minus at n_iter
+    """
+    import torch
+
+    from . import recon
+    from .metrics import slice_metrics
+
+    y, maps = (recon.to_torch(case[k][sl], device) for k in ("kspace", "maps"))
+    mask = recon.to_torch(case["mask"], device)
+    op = recon.SenseOp(maps, mask)
+    obj, mags = [], {}
+
+    def track(k, x):
+        obj.append(float(recon.objective(op, x, y, lam)))
+        if k + 1 in (n_iter, 2 * n_iter):
+            mags[k + 1] = x.abs().cpu().numpy()
+
+    with torch.no_grad():
+        recon.fista_tv(y, maps, mask, lam, n_iter=2 * n_iter, n_inner=n_inner, callback=track)
+    target, hm = case["target"][sl], case["head_mask"][sl]
+    ssim = {k: float(np.mean([slice_metrics(m, t, h)["ssim"] for m, t, h in zip(v, target, hm)]))
+            for k, v in mags.items()}
+    return dict(R=case["R"], lam=lam, n_iter=n_iter, gap_at_n_iter=obj[n_iter - 1] / obj[-1] - 1,
+                ssim_at_n_iter=ssim[n_iter], ssim_at_2n_iter=ssim[2 * n_iter],
+                ssim_change=ssim[2 * n_iter] - ssim[n_iter])

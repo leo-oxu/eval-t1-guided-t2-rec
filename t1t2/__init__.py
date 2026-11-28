@@ -4,4 +4,4 @@ Notebooks in ``notebooks/`` import from here so that every experiment uses
 the same forward model, masks, alignment and (later) models and metrics.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

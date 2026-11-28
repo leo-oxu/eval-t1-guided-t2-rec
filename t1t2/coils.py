@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .fft import ifft2c
 from .masks import N_ACS
 
 
@@ -50,3 +51,13 @@ def from_f16(arr: np.ndarray) -> np.ndarray:
 def coil_combine(coil_images: np.ndarray, maps: np.ndarray, coil_axis: int = -3) -> np.ndarray:
     """Sensitivity-weighted combination: sum_c conj(S_c) * x_c."""
     return (np.conj(maps) * coil_images).sum(axis=coil_axis)
+
+
+def sense_magnitude(kspace: np.ndarray, maps: np.ndarray, coil_axis: int = -3) -> np.ndarray:
+    """|sum_c conj(S_c) * ifft2c(k_c)|, the SENSE-combined magnitude image.
+
+    [..., C, H, W] k-space and maps -> [..., H, W] float32. With undersampled
+    k-space (zero off the mask) this is |A^H y|, the zero-filled baseline;
+    with fully sampled k-space it is the image the references average.
+    """
+    return np.abs(coil_combine(ifft2c(kspace), maps, coil_axis)).astype(np.float32)

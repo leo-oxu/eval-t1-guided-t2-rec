@@ -79,8 +79,16 @@ def rss(coil_images: torch.Tensor) -> torch.Tensor:
 
 
 def zero_filled_rss(kspace: torch.Tensor) -> torch.Tensor:
-    """[..., C, H, W] undersampled k-space -> [..., H, W] RSS magnitude."""
+    """[..., C, H, W] undersampled k-space -> [..., H, W] RSS magnitude
+    (diagnostics only; the zero-filled baseline is ``zero_filled_sense``)."""
     return rss(ifft2c(kspace))
+
+
+def zero_filled_sense(kspace: torch.Tensor, maps: torch.Tensor) -> torch.Tensor:
+    """The zero-filled baseline |A^H y|: SENSE combination of the undersampled
+    k-space [..., C, H, W] (zero off the mask) with the maps -> [..., H, W] magnitude.
+    Same as ``coils.sense_magnitude`` and ``evaluate.undersample(...)["zf"]``."""
+    return (maps.conj() * ifft2c(kspace)).sum(-3).abs()
 
 
 # --------------------------------------------------------------------------
