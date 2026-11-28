@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 
 from . import evaluate
+from .coils import coil_combine
 from .fft import ifft2c
+from .preprocess import read_subject
 
 
 def sense_magnitude(kspace: np.ndarray, maps: np.ndarray) -> np.ndarray:
@@ -46,3 +50,45 @@ def scale_check(path, rep: int = 0, n_ref: int = 2, R: float = 6) -> tuple[list[
                       ratio_dark=float(a[dark].mean() / b[dark].mean()),
                       ratio_bright=float(a[bright].mean() / b[bright].mean()),
                       maps_cover=float(cover))
+
+
+def sense_image(kspace: np.ndarray, maps: np.ndarray) -> np.ndarray:
+    """Complex SENSE image sum_c conj(S_c) * ifft2c(k_c): [S, C, H, W] -> [S, H, W]."""
+    return coil_combine(ifft2c(kspace), maps)
+
+
+def phase_check(path, reps=(0, 1, 2)) -> dict:
+    """Are the repetitions phase-stable enough to average as complex images?
+
+    Each rep's fully sampled k-space is combined with that rep's own maps, i.e.
+    exactly the images a SENSE reference would average. Inside head_mask,
+    pooled over all slices of the subject; the brightest third is ranked by
+    mean_r |x_r|:
+
+    dphase_deg_<i><j>         : median |angle(x_i * conj(x_j))| in degrees, all head pixels.
+    dphase_deg_<i><j>_bright  : the same, brightest third only (less affected by noise).
+    coherence_bright          : brightest third, mean |mean_r x_r| / mean(mean_r |x_r|).
+                                ~1 = phase-stable; < 0.98 = complex averaging cancels signal.
+    map0_maxphase_deg         : largest |angle(S_0)| in the head over all reps. SigPy's
+                                EspiritCalib makes coil 0's map real and positive, so every
+                                rep shares coil 0's phase reference; ~0 confirms the stored
+                                maps follow that convention (otherwise dphase is meaningless).
+    """
+    xs, map0 = [], []
+    for r in reps:
+        d = read_subject(path, rep=r, aligned=None)            # T1 is not used: skip the shift
+        xs.append(sense_image(d["kspace"], d["maps"]))
+        map0.append(d["maps"][:, 0])
+    hm = d["head_mask"]
+    x = np.stack(xs)[:, hm]                                    # [n_reps, head pixels] complex
+    mag = np.abs(x).mean(axis=0)
+    bright = mag >= np.quantile(mag, 2 / 3)
+    out = dict(scan_id=str(d["attrs"].get("scan_id", "")))
+    for i, j in itertools.combinations(range(len(reps)), 2):
+        dphi = np.abs(np.angle(x[i] * np.conj(x[j])))
+        key = f"dphase_deg_{reps[i]}{reps[j]}"
+        out[key] = float(np.degrees(np.median(dphi)))
+        out[f"{key}_bright"] = float(np.degrees(np.median(dphi[bright])))
+    out["coherence_bright"] = float(np.abs(x[:, bright].mean(axis=0)).mean() / mag[bright].mean())
+    out["map0_maxphase_deg"] = float(np.degrees(np.abs(np.angle(np.stack(map0)[:, hm])).max()))
+    return out
