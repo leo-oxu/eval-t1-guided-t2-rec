@@ -103,28 +103,71 @@ def seed_everything(seed: int) -> None:
 # --------------------------------------------------------------------------
 # data
 # --------------------------------------------------------------------------
+def missing_t2_sense(root, splits=("train", "val")) -> list[Path]:
+    """Processed files under ``root`` that have no ``t2_sense`` (made before
+    code version 0.2, or copied before ``add_t2_sense`` reached them)."""
+    import h5py
+    bad = []
+    for split in splits:
+        for p in sorted((Path(root) / "processed" / split).glob("*.h5")):
+            with h5py.File(p, "r") as f:
+                if "t2_sense" not in f:
+                    bad.append(p)
+    return bad
+
+
+def _same_file(src: Path, dst: Path) -> bool:
+    """True if ``dst`` is an up-to-date copy of ``src``: same size and same
+    modification time (to the second; Drive reports whole seconds)."""
+    if not dst.exists():
+        return False
+    a, b = src.stat(), dst.stat()
+    return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
+
+
 def prepare_data(use_mini: bool, shared, local="/content") -> Path:
     """Data root on the Colab disk (reading every batch from Drive is slow).
 
-    use_mini: extract ``<shared>/t1t2_mini.tar`` to ``<local>/t1t2_mini``.
+    use_mini: extract ``<shared>/t1t2_mini.tar`` to ``<local>/t1t2_mini``;
+    an extraction from an older tar (files without ``t2_sense``) is replaced.
     Otherwise copy ``processed/train``, ``processed/val`` and ``meta`` to
-    ``<local>/t1t2_full`` (files already there with the same size are
-    skipped). Test files are never copied; read them from ``shared``.
+    ``<local>/t1t2_full``, keeping each file's modification time; a local file
+    is copied again whenever its size or modification time differs from the
+    Drive file (size alone is not enough: HDF5 files do not shrink when a
+    dataset is removed). Test files are never copied; read them from ``shared``.
+
+    Fails before training if any staged train / val file lacks ``t2_sense``:
+    the Drive copy itself is then out of date (``add_t2_sense`` not run, or
+    its changes not yet uploaded by the session that ran it).
     """
     shared, local = Path(shared), Path(local)
     if use_mini:
         root = local / "t1t2_mini"
+        if root.is_dir() and missing_t2_sense(root):
+            shutil.rmtree(root)                      # extracted from an older tar
         if not root.is_dir():
             with tarfile.open(shared / "t1t2_mini.tar") as tar:
                 tar.extractall(local, filter="data")
-        return root
-    root = local / "t1t2_full"
-    for sub in ("meta", "processed/train", "processed/val"):
-        for src in sorted((shared / sub).glob("*")):
-            dst = root / sub / src.name
-            if src.is_file() and not (dst.exists() and dst.stat().st_size == src.stat().st_size):
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(src, dst)
+    else:
+        root = local / "t1t2_full"
+        copied = 0
+        for sub in ("meta", "processed/train", "processed/val"):
+            for src in sorted((shared / sub).glob("*")):
+                dst = root / sub / src.name
+                if src.is_file() and not _same_file(src, dst):
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)                   # copy2 keeps the modification time
+                    copied += 1
+        print(f"staged {root}: {copied} files copied, the rest already up to date")
+    bad = missing_t2_sense(root)
+    if bad:
+        names = ", ".join(f"{p.parent.name}/{p.stem}" for p in bad[:5])
+        where = f"{shared}/t1t2_mini.tar" if use_mini else f"{shared}/processed"
+        raise RuntimeError(
+            f"{len(bad)} staged files have no t2_sense ({names}{', ...' if len(bad) > 5 else ''}): "
+            f"their copy in {where} predates add_t2_sense or its upload has not finished. "
+            "Fix Drive (t1t2.add_t2_sense; drive.flush_and_unmount() in the session that ran it), "
+            "then rerun this cell: only changed files are copied again.")
     return root
 
 

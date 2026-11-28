@@ -117,3 +117,58 @@ def test_train_resume_evaluate(root, tmp_path):
     assert {r["method"] for r in ref} == {"zero_filled", "full_single_rep"}
     table = modl.summarize(rows + ref)
     assert ("val", "target", "modl_t1") in table.index
+
+
+def _drop_t2_sense(path):
+    import h5py
+    with h5py.File(path, "a") as f:
+        del f["t2_sense"]
+
+
+def test_prepare_data_full_recopies_and_checks(root, tmp_path, capsys):
+    import os
+    import shutil
+    import time
+    shared, local = tmp_path / "drive", tmp_path / "local"
+    shutil.copytree(root, shared)
+    old = time.time() - 1000                                           # Drive files: written long ago
+    for p in shared.rglob("*"):
+        os.utime(p, (old, old))
+    staged = modl.prepare_data(False, shared, local)
+    assert staged == local / "t1t2_full" and not modl.missing_t2_sense(staged)
+    assert not (staged / "processed" / "test").exists()                 # test is never copied
+    capsys.readouterr()
+    modl.prepare_data(False, shared, local)
+    assert "0 files copied" in capsys.readouterr().out                  # rerun: nothing to copy
+    # a stale local copy is replaced even when its size is unchanged
+    # (HDF5 does not shrink when a dataset is removed)
+    stale = staged / "processed" / "val" / "2022020101.h5"
+    size = stale.stat().st_size
+    _drop_t2_sense(stale)
+    assert stale.stat().st_size == size and modl.missing_t2_sense(staged) == [stale]
+    modl.prepare_data(False, shared, local)
+    assert "1 files copied" in capsys.readouterr().out
+    assert not modl.missing_t2_sense(staged)
+    # an out-of-date Drive file stops staging before any training
+    _drop_t2_sense(shared / "processed" / "train" / "2022010102.h5")
+    with pytest.raises(RuntimeError, match="1 staged files have no t2_sense.*train/2022010102"):
+        modl.prepare_data(False, shared, local)
+
+
+def test_prepare_data_mini_replaces_old_extraction(root, tmp_path):
+    import shutil
+    import tarfile
+    shared, local = tmp_path / "drive", tmp_path / "local"
+    shutil.copytree(root, shared / "t1t2_mini")
+    with tarfile.open(shared / "t1t2_mini.tar", "w") as tar:
+        tar.add(shared / "t1t2_mini", arcname="t1t2_mini")
+    staged = modl.prepare_data(True, shared, local)
+    _drop_t2_sense(staged / "processed" / "train" / "2022010101.h5")    # extracted from an older tar
+    assert modl.missing_t2_sense(staged)
+    assert not modl.missing_t2_sense(modl.prepare_data(True, shared, local))   # re-extracted
+    with tarfile.open(shared / "t1t2_mini.tar", "w") as tar:            # the tar itself is old
+        _drop_t2_sense(shared / "t1t2_mini" / "processed" / "val" / "2022020101.h5")
+        tar.add(shared / "t1t2_mini", arcname="t1t2_mini")
+    shutil.rmtree(staged)
+    with pytest.raises(RuntimeError, match="t1t2_mini.tar"):
+        modl.prepare_data(True, shared, local)
