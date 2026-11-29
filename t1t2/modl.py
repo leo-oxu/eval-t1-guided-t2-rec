@@ -125,18 +125,19 @@ def _same_file(src: Path, dst: Path) -> bool:
     return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
 
 
-def prepare_data(use_mini: bool, shared, local="/content") -> Path:
+def prepare_data(use_mini: bool, shared, local="/content", splits=("train", "val")) -> Path:
     """Data root on the Colab disk (reading every batch from Drive is slow).
 
     use_mini: extract ``<shared>/t1t2_mini.tar`` to ``<local>/t1t2_mini``;
     an extraction from an older tar (files without ``t2_sense``) is replaced.
-    Otherwise copy ``processed/train``, ``processed/val`` and ``meta`` to
-    ``<local>/t1t2_full``, keeping each file's modification time; a local file
-    is copied again whenever its size or modification time differs from the
-    Drive file (size alone is not enough: HDF5 files do not shrink when a
-    dataset is removed). Test files are never copied; read them from ``shared``.
+    Otherwise copy ``meta`` and ``processed/<split>`` for each of ``splits``
+    to ``<local>/t1t2_full``, keeping each file's modification time; a local
+    file is copied again whenever its size or modification time differs from
+    the Drive file (size alone is not enough: HDF5 files do not shrink when a
+    dataset is removed). Test files are copied only if ``splits`` names
+    "test" (notebook 04_evaluate with RUN_TEST = True); training never does.
 
-    Fails before training if any staged train / val file lacks ``t2_sense``:
+    Fails before training if any staged file of ``splits`` lacks ``t2_sense``:
     the Drive copy itself is then out of date (``add_t2_sense`` not run, or
     its changes not yet uploaded by the session that ran it).
     """
@@ -151,7 +152,7 @@ def prepare_data(use_mini: bool, shared, local="/content") -> Path:
     else:
         root = local / "t1t2_full"
         copied = 0
-        for sub in ("meta", "processed/train", "processed/val"):
+        for sub in ("meta", *(f"processed/{sp}" for sp in splits)):
             for src in sorted((shared / sub).glob("*")):
                 dst = root / sub / src.name
                 if src.is_file() and not _same_file(src, dst):
@@ -159,7 +160,7 @@ def prepare_data(use_mini: bool, shared, local="/content") -> Path:
                     shutil.copy2(src, dst)                   # copy2 keeps the modification time
                     copied += 1
         print(f"staged {root}: {copied} files copied, the rest already up to date")
-    bad = missing_t2_sense(root)
+    bad = missing_t2_sense(root, splits)
     if bad:
         names = ", ".join(f"{p.parent.name}/{p.stem}" for p in bad[:5])
         where = f"{shared}/t1t2_mini.tar" if use_mini else f"{shared}/processed"

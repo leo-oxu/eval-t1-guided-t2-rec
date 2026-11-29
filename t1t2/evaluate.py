@@ -151,6 +151,12 @@ def _pct(x: np.ndarray, q: float = NORM_PERCENTILE) -> np.ndarray:
     return np.maximum(p, 1e-12)
 
 
+def normalise_t1(t1: np.ndarray) -> np.ndarray:
+    """T1 stack [S, H, W] divided by its own per-slice 99th percentile (the guide
+    the models see). All zeros stays all zeros."""
+    return (t1 / _pct(t1)[:, None, None]).astype(np.float32)
+
+
 def load_subject(path, rep: int = 0, slices=None, aligned: str | None = "acs",
                  n_ref: int | None = N_REF) -> dict:
     """Read one subject once: fully sampled k-space of ``rep``, maps, the
@@ -193,7 +199,7 @@ def undersample(sub: dict, R: float, kind: str = "equi", seed: int | None = None
                 maps=sub["maps"], mask=mask, zf=sense_magnitude(k_us, sub["maps"]) / s3,
                 target=sub["target"] / s3, target_all=sub["target_all"] / s3,
                 full_single_rep=sub["t2_sense"][sub["rep"]] / s3,
-                t1=sub["t1"] / _pct(sub["t1"])[:, None, None], head_mask=sub["head_mask"],
+                t1=normalise_t1(sub["t1"]), head_mask=sub["head_mask"],
                 scale=scale, scan_id=sub["scan_id"], split=sub["split"], rep=sub["rep"],
                 slice_ids=sub["slice_ids"], R=R, kind=kind, seed=seed)
 

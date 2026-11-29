@@ -13,9 +13,7 @@ Everything runs in Google Colab. The notebooks in `notebooks/` are the only thin
 | 03 | `03_classical_baselines` | Zero-filled and FISTA-TV at every R, λ tuned on validation, metric code | GPU | ready |
 | 03b | `03b_scale_check` | Diagnostics behind the reference choice: RSS vs SENSE scale, phase stability across repetitions (val only) | CPU | ready |
 | 04 | `T2_only`, `T1_assisted` | MoDL without / with T1; generated from one template, differ only in `USE_T1`; code in `t1t2/modl.py` | GPU | ready |
-| 05 | `05_evaluate_main` | Test-set runs for E1 and E2 | GPU | to do |
-| 06 | `06_robustness` | E3–E6: misaligned, wrong, blank or noisy T1 | GPU | to do |
-| 07 | `07_figures_stats` | Wilcoxon tests, all figures and tables | CPU | to do |
+| 04 | `04_evaluate` | Scores the frozen models, no training: E1 main table, E2 paired T1 vs T2-only (Wilcoxon), E3 misaligned T1, E4 blank / wrong-subject T1, E5 single-rep T1, figures; validation by default, test with `RUN_TEST = True`; code in `t1t2/experiments.py` | GPU | ready |
 
 Notebooks never pass data to each other directly. Each reads and writes files in one Drive folder, so any of them can be re-run after a disconnect.
 
@@ -56,6 +54,7 @@ Every method is scored the same way, so its rows can be stacked with the classic
 | [`t1t2/metrics.py`](t1t2/metrics.py) | SSIM / PSNR / NRMSE inside the head mask, per slice, with fixed settings (7×7 window, data range = target max in the mask) |
 | [`t1t2/recon.py`](t1t2/recon.py) | the 4-coil forward model `A = M F S` in PyTorch (`SenseOp`), zero-filled \|Aᴴy\|, FISTA-TV |
 | [`t1t2/modl.py`](t1t2/modl.py) | MoDL with or without T1: config, dataset (built by `evaluate`), training with resume, evaluation rows in the `classical_val.csv` format |
+| [`t1t2/experiments.py`](t1t2/experiments.py) | notebook `04_evaluate`: T1 perturbations (shift, rotation, adjacent slice, blank, other subject, single repetition), one pass of every frozen model per subject, main / paired / gain tables, figures |
 
 Scoring a model on one subject:
 
@@ -75,4 +74,4 @@ Use the same subjects, `rep=0` and the same masks as notebook 03. To pass the We
 
 ## Tests
 
-`python -m pytest tests -q` checks the data pipeline (`tests/test_core.py`), the Week 2 code: forward model, FISTA-TV, metrics and the evaluation protocol (`tests/test_baselines.py`), and MoDL (`tests/test_modl.py`), on a small synthetic dataset in the M4Raw file format (`tests/synth.py`).
+`python -m pytest tests -q` checks the data pipeline (`tests/test_core.py`), the Week 2 code: forward model, FISTA-TV, metrics and the evaluation protocol (`tests/test_baselines.py`), MoDL (`tests/test_modl.py`) and the evaluation of the frozen models (`tests/test_experiments.py`), on a small synthetic dataset in the M4Raw file format (`tests/synth.py`).
