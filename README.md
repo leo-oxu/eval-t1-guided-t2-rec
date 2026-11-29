@@ -1,7 +1,6 @@
 # eval-t1-guided-t2-rec
 
-Does a fully sampled T1 scan help reconstruct a fast, noisy, undersampled T2 scan at low field (0.3 T, M4Raw)? See [the project plan](T1-Assisted%20T2%20Reconstruction%20Project%20Plan.md).
-
+Does a fully sampled T1 scan help reconstruct a fast, noisy, undersampled T2 scan at low field (0.3 T, M4Raw)?
 ## How the project is organised
 
 Everything runs in Google Colab. The notebooks in `notebooks/` are the only things you run; the reusable code they share lives in the `t1t2/` package, so every notebook uses the same forward model, masks, alignment and metrics.

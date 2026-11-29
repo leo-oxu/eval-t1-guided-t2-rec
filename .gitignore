@@ -3,3 +3,6 @@ __pycache__/
 .ipynb_checkpoints/
 .pytest_cache/
 .DS_Store
+
+# kept local only
+T1-Assisted T2 Reconstruction Project Plan.md
