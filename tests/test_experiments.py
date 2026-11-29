@@ -81,6 +81,21 @@ def test_shift_then_inverse_shift_is_unchanged(d_fe, d_pe):
     assert np.abs(moved - t1).max() > 1e-2 * np.abs(t1).max()        # it does move
 
 
+@pytest.mark.parametrize("size", [0.5, 1, 2])
+@pytest.mark.parametrize("axis", ["fe", "pe"])
+def test_negative_then_positive_shift_returns_the_original(size, axis):
+    t1 = smooth_stack()
+    d = dict(fe=(1, 0), pe=(0, 1))[axis]
+    neg = ex.shift_t1(t1, -size * d[0], -size * d[1])
+    back = ex.shift_t1(neg, size * d[0], size * d[1])
+    assert np.linalg.norm(back - t1) < 1e-3 * np.linalg.norm(t1)
+    if float(size).is_integer():                                       # whole pixels: a roll, exact
+        assert np.allclose(back, t1, atol=1e-5)
+        assert np.allclose(neg, np.roll(t1, -int(size), axis=-2 if axis == "fe" else -1), atol=1e-4)
+    v = {(x.setting, x.size) for x in ex.variants()}
+    assert (f"shift_{axis}", -float(size)) in v                     # and it is an E3 setting
+
+
 def test_integer_shift_moves_along_the_named_axis():
     t1 = smooth_stack()
     assert np.allclose(ex.shift_t1(t1, 2, 0), np.roll(t1, 2, axis=-2), atol=1e-4)   # FE = rows
@@ -124,6 +139,61 @@ def test_normal_guide_is_the_evaluation_t1(root):
     assert np.array_equal(evaluate.normalise_t1(shifted), case["t1"])
     blank, _, _ = ex.guide_for(ex.Variant("E4", "blank"), sub)
     assert not evaluate.normalise_t1(blank).any()
+
+
+# --------------------------------------------------------------------------
+# statistics: bootstrap CI and the example-slice rule
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("n,seed", [(5, 0), (30, 1), (30, 2), (100, 3)])
+def test_bootstrap_ci_contains_the_mean(n, seed):
+    x = np.random.default_rng(seed).normal(0.01, 0.02, n)
+    lo, hi = ex.bootstrap_ci(x)
+    assert lo < x.mean() < hi
+    assert ex.bootstrap_ci(x) == (lo, hi)                              # fixed seed
+    se = x.std(ddof=1) / np.sqrt(n)
+    assert 2.5 * se < hi - lo < 5.5 * se                               # about 2 x 1.96 standard errors
+    assert ex.bootstrap_ci([0.3]) == (0.3, 0.3)
+    assert np.isnan(ex.bootstrap_ci([])[0])
+
+
+def fake_slices(seed=0, subjects=("2022020101", "2022020102", "2022020103"), n_slices=18):
+    """Per-slice rows of the two models at R = 8 with random T1 gains."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for sid in subjects:
+        for sl in range(n_slices):
+            base = rng.uniform(0.6, 0.9)
+            rows.append(dict(scan_id=sid, split="val", R=8, ref="target", slice=sl, method="modl_t2",
+                             setting="none", ssim=base))
+            rows.append(dict(scan_id=sid, split="val", R=8, ref="target", slice=sl, method="modl_t1",
+                             setting="aligned_avg", ssim=base + rng.normal(0.01, 0.01)))
+    return pd.DataFrame(rows)
+
+
+def test_example_slice_rule_is_deterministic():
+    df = fake_slices()
+    pick = ex.pick_example_slice(df)
+    assert 6 <= pick["slice"] <= 12 and pick["n_candidates"] == 3 * 7
+    for seed in range(5):                                             # row order does not matter
+        assert ex.pick_example_slice(df.sample(frac=1, random_state=seed)) == pick
+    g = ex.slice_gains(df)
+    cand = g[g.slice.between(6, 12)]
+    assert pick["median"] == pytest.approx(np.median(cand.gain))
+    assert pick["gain"] == pytest.approx(cand.gain.iloc[(cand.gain - pick["median"]).abs().argmin()])
+    assert "slices 6-12" in pick["rule"] and "3 val subjects" in pick["rule"]
+    # ties go to the lowest scan_id, then the lowest slice
+    tie = df.copy()
+    tie.loc[tie.method == "modl_t1", "ssim"] = tie.loc[tie.method == "modl_t2", "ssim"].to_numpy() + 0.01
+    assert ex.pick_example_slice(tie)["scan_id"] == "2022020101"
+    assert ex.pick_example_slice(tie)["slice"] == 6
+    # a slice without a score is never picked and does not shift the median
+    nan = df.copy()
+    nan.loc[nan.slice == 9, "ssim"] = np.nan
+    p2 = ex.pick_example_slice(nan)
+    assert np.isfinite(p2["median"]) and p2["slice"] != 9 and p2["n_candidates"] == 3 * 6
+    # tiny data without slices 6-12: every slice is a candidate
+    small = fake_slices(n_slices=3)
+    assert ex.pick_example_slice(small)["n_candidates"] == 9
 
 
 # --------------------------------------------------------------------------
@@ -171,12 +241,15 @@ def test_pipeline(root, runs, tmp_path, capsys):
     assert set(s.n_subjects) == {len(VAL)}
     assert len(ex.experiment_rows(g, "E4")) == len(VAL) * len(ex.R_VALUES) * 3
 
-    # a rerun reads the cache; a changed fingerprint recomputes
+    # a rerun reads the cache, also with a new code version; other subjects recompute
     again = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="a"))
+    pd.testing.assert_frame_equal(again, slices, check_dtype=False)
+    again = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="b"))
     pd.testing.assert_frame_equal(again, slices, check_dtype=False)
     capsys.readouterr()
     ex.run_split(paths[:2], models, "cpu", cache_dir=cache, fingerprint=dict(commit="b"))
-    assert "recomputing (3 cached subjects discarded)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "recomputing (3 cached subjects discarded)" in out and "subjects" in out
     assert len(list(cache.glob("*.csv"))) == 2
 
     # main table with notebook 03's rows
@@ -207,10 +280,70 @@ def test_pipeline(root, runs, tmp_path, capsys):
     _, _, _, problems = ex.classical_rows(metrics, "test", VAL, refs=evaluate.REFS)
     assert "classical_test.csv not found" in problems[0]
 
-    # figures render
-    for fig in (ex.figure_example(paths[0], models, lam, "cpu"), ex.figure_gain_vs_R(g),
-                ex.figure_gain_vs_shift(g), ex.figure_e4_e5(g)):
-        fig.savefig(tmp_path / "f.png")
+    # figures render, as PNG and PDF
+    pick = ex.pick_example_slice(slices)
+    exm = ex.example_images(paths[0], models, lam, "cpu", slice_idx=pick["slice"])
+    assert set(exm["images"]) == {"reference", "zero_filled", "fista_tv", "modl_t2", "modl_t1"}
+    align = ex.alignment_table(paths, g)
+    for i, fig in enumerate((ex.figure_example(exm, rule=pick["rule"]), ex.figure_background(exm),
+                             ex.figure_gain_vs_R(g), ex.figure_gain_vs_shift(g), ex.figure_e4_e5(g),
+                             ex.figure_alignment(align))):
+        out = ex.save_figure(fig, tmp_path / f"fig{i}")
+        assert [p.suffix for p in out] == [".png", ".pdf"] and all(p.stat().st_size > 0 for p in out)
+
+
+def test_new_settings_are_added_to_an_old_cache(root, runs, tmp_path, monkeypatch, capsys):
+    """A cache written before the negative shifts existed (and by another code
+    version) is kept: only the new settings run, every old row stays as it was."""
+    models = ex.load_models(runs, "cpu")
+    paths = modl.subject_paths(root, "val")
+    cache = tmp_path / "cache"
+    with monkeypatch.context() as m:
+        m.setattr(ex, "NEG_SHIFTS_PX", ())
+        old = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="old", split="val"))
+    negshift = lambda df: df.setting.str.startswith("shift") & (df["size"] < 0)
+    assert not negshift(old).any()
+    calls = []
+    real = ex._predict
+    monkeypatch.setattr(ex, "_predict", lambda m_, case, *a: calls.append(m_.cfg.use_t1) or real(m_, case, *a))
+    capsys.readouterr()
+    new = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="new", split="val"))
+    assert "3 cached subjects lack 6 new T1 setting(s): computing only those" in capsys.readouterr().out
+    n_new = 2 * len(ex.NEG_SHIFTS_PX)
+    warm = 2 * len(ex.R_VALUES)
+    assert len(calls) == warm + len(VAL) * len(ex.R_VALUES) * n_new and all(calls[warm:])   # T1 model only
+    pd.testing.assert_frame_equal(new[~negshift(new)].reset_index(drop=True), old, check_dtype=False)  # untouched
+    neg = new[negshift(new)]
+    assert set(neg.setting) == {"shift_fe", "shift_pe"} and set(neg["size"]) == {-0.5, -1.0, -2.0}
+    assert len(neg) == len(VAL) * len(ex.R_VALUES) * n_new * 3
+    # and a third run computes nothing
+    calls.clear()
+    third = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="new", split="val"))
+    assert not calls
+    pd.testing.assert_frame_equal(third, new, check_dtype=False)
+    g = ex.gains(new)
+    assert set(ex.experiment_rows(g, "E3")["size"]) >= {-2.0, -1.0, -0.5, 0.0, 4.0}
+
+
+def test_alignment_table(root, tmp_path):
+    import h5py
+    import shutil
+    paths = modl.subject_paths(root, "val")
+    g = pd.DataFrame([dict(ref="target", R=8, experiment="E1", setting="aligned_avg", size=0.0, scan_id=p.stem,
+                           d_ssim=x, d_psnr=10 * x, d_nrmse=-x) for p, x in zip(paths, (0.01, -0.002, 0.0))])
+    tab = ex.alignment_table(paths, g)
+    assert list(tab.scan_id) == VAL and list(tab.gain_le_0) == [False, True, True]
+    with h5py.File(paths[1], "r") as f:
+        acs, full = f["shift_acs"][0], f["shift_full"][()]
+    assert tab.diff_fe[1] == pytest.approx(acs[0] - full[0]) and tab.abs_diff_pe[1] == pytest.approx(abs(acs[1] - full[1]))
+    corr = ex.alignment_correlation(tab)
+    assert list(corr.axis) == ["FE", "PE"] and set(corr.n_subjects) == {3}
+    other = tmp_path / "x.h5"                                           # never on test files
+    shutil.copy(paths[0], other)
+    with h5py.File(other, "r+") as f:
+        f.attrs["split"] = "test"
+    with pytest.raises(ValueError, match="validation only"):
+        ex.alignment_table([other], g)
 
 
 def test_test_split_scores_both_references(root, runs):
