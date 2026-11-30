@@ -743,6 +743,104 @@ def example_images(path, models: dict, lam: dict, device, R: int = 8, slice_idx:
                 split=case["split"], slice=i, R=R)
 
 
+ERROR_METHODS = ("zero_filled", "fista_tv", "modl_t2", "modl_t1")
+
+
+def _example_scales(exm: dict, zoom: int) -> dict:
+    """The display scales of figure (a), shared with ``save_poster_panels``: grey
+    window 0..vmax (99.5th percentile of the reference in the head), one |error|
+    scale 0..emax (99th percentile of the zero-filled error), the error
+    difference |err T2-only| - |err T1| (head mask) clipped at +-dmax, and the
+    zoom box."""
+    im, hm = exm["images"], exm["head_mask"]
+    tgt = im["reference"]
+    vmax = np.percentile(tgt[hm], 99.5)
+    emax = np.percentile(np.abs(im["zero_filled"] - tgt)[hm], 99)
+    diff = (np.abs(im["modl_t2"] - tgt) - np.abs(im["modl_t1"] - tgt)) * hm
+    dmax = max(float(np.percentile(np.abs(diff[hm]), 99)), 1e-6)
+    y0, x0 = _zoom_box(hm, zoom)
+    return dict(vmax=vmax, emax=emax, diff=diff, dmax=dmax, box=(y0, x0),
+                zs=(slice(y0, y0 + zoom), slice(x0, x0 + zoom)))
+
+
+def save_poster_panels(exm: dict, out_dir, pick: dict | None = None, zoom: int = 64, scale: int = 1) -> Path:
+    """Every panel of figure (a) as its own image, at the pixel size of the data
+    (``scale`` > 1 repeats each pixel, nearest neighbour), with no axes or titles,
+    on exactly the scales of figure (a). Writes to ``out_dir``:
+
+    * ``<name>.png`` and ``<name>_zoom.png`` for reference, zero_filled, fista_tv,
+      modl_t2, modl_t1, t1 (the guide), err_<method> for the 4 methods (one shared
+      vmax) and err_diff (|err T2-only| - |err T1|, RdBu, blue = T1 better);
+    * ``reference_box.png``: the reference with the zoom box drawn in;
+    * ``colorbar_error.png``, ``colorbar_diff.png``: the two colour scales;
+    * ``panels.npz``: the unscaled arrays (images, t1, head_mask, err_*, err_diff);
+    * ``panels.json``: subject, slice, R, gain (from ``pick``), display ranges,
+      colormaps, zoom box and the SSIM / PSNR of each method (as in figure a).
+
+    Uses only ``example_images`` output: nothing is reconstructed again."""
+    import matplotlib.pyplot as plt
+    from matplotlib import colormaps
+
+    if pick is not None and (str(pick["scan_id"]), int(pick["slice"])) != (str(exm["scan_id"]), int(exm["slice"])):
+        raise ValueError(f"exm is subject {exm['scan_id']} slice {exm['slice']}, "
+                         f"pick is subject {pick['scan_id']} slice {pick['slice']}")
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    im, hm = exm["images"], exm["head_mask"]
+    tgt = im["reference"]
+    sc = _example_scales(exm, zoom)
+    y0, x0 = sc["box"]
+    vmax, emax, dmax = float(sc["vmax"]), float(sc["emax"]), float(sc["dmax"])
+    panels = {k: (np.asarray(v), "gray", 0.0, vmax) for k, v in im.items()}
+    panels["t1"] = (np.asarray(exm["t1"]), "gray", 0.0, 1.0)
+    for k in ERROR_METHODS:
+        panels[f"err_{k}"] = (np.abs(im[k] - tgt) * hm, "magma", 0.0, emax)
+    panels["err_diff"] = (sc["diff"], "RdBu", -dmax, dmax)
+
+    def rgb(a, cmap, lo, hi):
+        x = np.clip((np.asarray(a, dtype=np.float64) - lo) / (hi - lo), 0, 1)
+        return (colormaps[cmap](x)[..., :3] * 255).round().astype(np.uint8)
+
+    def write(name, img):
+        if scale > 1:
+            img = np.repeat(np.repeat(img, scale, axis=0), scale, axis=1)
+        plt.imsave(out_dir / f"{name}.png", img)
+
+    for k, (a, cmap, lo, hi) in panels.items():
+        write(k, rgb(a, cmap, lo, hi))
+        write(f"{k}_zoom", rgb(a[sc["zs"]], cmap, lo, hi))
+    boxed = rgb(*panels["reference"])                          # 1-pixel box, the colour of figure (a)
+    c = (np.array([0xED, 0xA1, 0x00]))
+    boxed[y0, x0:x0 + zoom] = boxed[y0 + zoom - 1, x0:x0 + zoom] = c
+    boxed[y0:y0 + zoom, x0] = boxed[y0:y0 + zoom, x0 + zoom - 1] = c
+    write("reference_box", boxed)
+
+    for name, cmap, lo, hi, label in (("colorbar_error", "magma", 0.0, emax, "|error|"),
+                                      ("colorbar_diff", "RdBu", -dmax, dmax,
+                                       "|error T2-only| - |error T1|  (blue = T1 better)")):
+        fig, ax = plt.subplots(figsize=(6, 0.5))
+        fig.colorbar(plt.cm.ScalarMappable(plt.Normalize(lo, hi), cmap), cax=ax, orientation="horizontal",
+                     label=label)
+        fig.savefig(out_dir / f"{name}.png", dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+    np.savez_compressed(out_dir / "panels.npz", head_mask=hm,
+                        **{k: np.asarray(a, dtype=np.float32) for k, (a, *_) in panels.items()})
+    meta = dict(scan_id=str(exm["scan_id"]), split=str(exm["split"]), slice=int(exm["slice"]), R=float(exm["R"]),
+                input_rep=INPUT_REP, mask=MASK_KIND, t1_aligned=ALIGNED,
+                gain_ssim=None if pick is None else float(pick["gain"]),
+                median_gain_ssim=None if pick is None else float(pick["median"]),
+                rule=None if pick is None else pick["rule"],
+                vmax_image=vmax, vmax_t1=1.0, vmax_error=emax, clip_diff=dmax,
+                display={k: dict(cmap=cmap, vmin=lo, vmax=hi) for k, (_, cmap, lo, hi) in panels.items()},
+                zoom_box=dict(y0=y0, x0=x0, size=zoom, rows=[y0, y0 + zoom], cols=[x0, x0 + zoom]),
+                image_shape=list(np.shape(tgt)), png_scale=scale,
+                metrics={k: {m: None if np.isnan(v) else float(v) for m, v in slice_metrics(im[k], tgt, hm).items()}
+                         for k in ERROR_METHODS})
+    (out_dir / "panels.json").write_text(json.dumps(meta, indent=2, allow_nan=False))
+    return out_dir
+
+
 def figure_example(exm: dict, zoom: int = 64, rule: str | None = None):
     """Figure (a) from ``example_images``: images (top), |error| on one colour
     scale (middle), a zoomed region (bottom), and |error T2-only| - |error T1|
@@ -754,12 +852,8 @@ def figure_example(exm: dict, zoom: int = 64, rule: str | None = None):
     tgt = im["reference"]
     names = {"reference": "reference", **{k: METHOD_LABELS[k] for k in ("zero_filled", "modl_t2", "modl_t1")},
              "fista_tv": "FISTA-TV"}
-    vmax = np.percentile(tgt[hm], 99.5)
-    emax = np.percentile(np.abs(im["zero_filled"] - tgt)[hm], 99)
-    diff = (np.abs(im["modl_t2"] - tgt) - np.abs(im["modl_t1"] - tgt)) * hm
-    dmax = max(float(np.percentile(np.abs(diff[hm]), 99)), 1e-6)
-    y0, x0 = _zoom_box(hm, zoom)
-    zs = (slice(y0, y0 + zoom), slice(x0, x0 + zoom))
+    sc = _example_scales(exm, zoom)
+    vmax, emax, diff, dmax, (y0, x0), zs = sc["vmax"], sc["emax"], sc["diff"], sc["dmax"], sc["box"], sc["zs"]
 
     fig = plt.figure(figsize=(23, 11.6))
     gs = fig.add_gridspec(3, 8, width_ratios=[1, 1, 1, 1, 1, 0.06, 1, 0.06])

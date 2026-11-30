@@ -12,7 +12,7 @@ Everything runs in Google Colab. The notebooks in `notebooks/` are the only thin
 | 03 | `03_classical_baselines` | Zero-filled and FISTA-TV at every R, λ tuned on validation, metric code | GPU | ready |
 | 03b | `03b_scale_check` | Diagnostics behind the reference choice: RSS vs SENSE scale, phase stability across repetitions (val only) | CPU | ready |
 | 04 | `T2_only`, `T1_assisted` | MoDL without / with T1; generated from one template, differ only in `USE_T1`; code in `t1t2/modl.py` | GPU | ready |
-| 04 | `04_evaluate` | Scores the frozen models, no training: E1 main table, E2 paired T1 vs T2-only (Wilcoxon), E3 misaligned T1 (shifts -2 to 4 px, rotations, adjacent slice), E4 blank / wrong-subject T1, E5 single-rep T1, alignment diagnostic (validation only), figures (PNG + PDF); validation by default, test with `RUN_TEST = True`; code in `t1t2/experiments.py` | GPU | ready |
+| 04 | `04_evaluate` | Scores the frozen models, no training: E1 main table, E2 paired T1 vs T2-only (Wilcoxon), E3 misaligned T1 (shifts -2 to 4 px, rotations, adjacent slice), E4 blank / wrong-subject T1, E5 single-rep T1, alignment diagnostic (validation only), figures (PNG + PDF), figure (a)'s panels as separate full-resolution images for the poster (`figures/poster_panels_<split>/`); validation by default, test with `RUN_TEST = True`; code in `t1t2/experiments.py` | GPU | ready |
 
 Notebooks never pass data to each other directly. Each reads and writes files in one Drive folder, so any of them can be re-run after a disconnect.
 
@@ -53,7 +53,7 @@ Every method is scored the same way, so its rows can be stacked with the classic
 | [`t1t2/metrics.py`](t1t2/metrics.py) | SSIM / PSNR / NRMSE inside the head mask, per slice, with fixed settings (7×7 window, data range = target max in the mask) |
 | [`t1t2/recon.py`](t1t2/recon.py) | the 4-coil forward model `A = M F S` in PyTorch (`SenseOp`), zero-filled \|Aᴴy\|, FISTA-TV |
 | [`t1t2/modl.py`](t1t2/modl.py) | MoDL with or without T1: config, dataset (built by `evaluate`), training with resume, evaluation rows in the `classical_val.csv` format |
-| [`t1t2/experiments.py`](t1t2/experiments.py) | notebook `04_evaluate`: T1 perturbations (shift, rotation, adjacent slice, blank, other subject, single repetition), one pass of every frozen model per subject (cached; new settings are added without recomputing), main / paired / gain tables, bootstrap CIs, the example-slice rule, alignment diagnostic, figures |
+| [`t1t2/experiments.py`](t1t2/experiments.py) | notebook `04_evaluate`: T1 perturbations (shift, rotation, adjacent slice, blank, other subject, single repetition), one pass of every frozen model per subject (cached; new settings are added without recomputing), main / paired / gain tables, bootstrap CIs, the example-slice rule, alignment diagnostic, figures, poster panels |
 
 Scoring a model on one subject:
 

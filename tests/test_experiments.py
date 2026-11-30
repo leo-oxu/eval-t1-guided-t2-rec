@@ -20,6 +20,7 @@ from t1t2.preprocess import process_subject
 from tests.synth import make_dataset
 
 matplotlib.use("Agg")
+from matplotlib.pyplot import imread  # noqa: E402
 VAL = ["2022020101", "2022020102", "2022020103"]
 TINY = dict(K=1, cg_iters=2, base=8, num_workers=0)
 
@@ -290,6 +291,31 @@ def test_pipeline(root, runs, tmp_path, capsys):
                              ex.figure_alignment(align))):
         out = ex.save_figure(fig, tmp_path / f"fig{i}")
         assert [p.suffix for p in out] == [".png", ".pdf"] and all(p.stat().st_size > 0 for p in out)
+
+    # poster panels: figure (a)'s images one by one, at the data's pixel size, on figure (a)'s scales
+    zoom = 8
+    d = ex.save_poster_panels(exm, tmp_path / "poster_panels_val", pick=pick, zoom=zoom)
+    names = ["reference", "zero_filled", "fista_tv", "modl_t2", "modl_t1", "t1",
+             "err_zero_filled", "err_fista_tv", "err_modl_t2", "err_modl_t1", "err_diff"]
+    shape = exm["images"]["reference"].shape
+    for n in names:
+        assert imread(d / f"{n}.png").shape[:2] == shape
+        assert imread(d / f"{n}_zoom.png").shape[:2] == (zoom, zoom)
+    assert (d / "reference_box.png").exists() and (d / "colorbar_error.png").exists()
+    arr, meta = np.load(d / "panels.npz"), json.loads((d / "panels.json").read_text())
+    sc = ex._example_scales(exm, zoom)
+    assert np.allclose(arr["err_diff"], sc["diff"]) and np.allclose(arr["modl_t1"], exm["images"]["modl_t1"])
+    assert np.allclose(arr["err_fista_tv"], np.abs(exm["images"]["fista_tv"] - exm["images"]["reference"])
+                       * exm["head_mask"])
+    assert (meta["scan_id"], meta["slice"], meta["gain_ssim"]) == (pick["scan_id"], pick["slice"], pick["gain"])
+    assert meta["vmax_error"] == float(sc["emax"]) and meta["clip_diff"] == float(sc["dmax"])
+    assert {meta["display"][f"err_{k}"]["vmax"] for k in ex.ERROR_METHODS} == {meta["vmax_error"]}
+    assert meta["zoom_box"] == dict(y0=sc["box"][0], x0=sc["box"][1], size=zoom,
+                                    rows=[sc["box"][0], sc["box"][0] + zoom], cols=[sc["box"][1], sc["box"][1] + zoom])
+    assert imread(ex.save_poster_panels(exm, tmp_path / "x4", zoom=zoom, scale=4)
+                                    / "t1.png").shape[:2] == (4 * shape[0], 4 * shape[1])
+    with pytest.raises(ValueError, match="pick is subject"):
+        ex.save_poster_panels(exm, tmp_path / "bad", pick={**pick, "slice": pick["slice"] + 1})
 
 
 def test_new_settings_are_added_to_an_old_cache(root, runs, tmp_path, monkeypatch, capsys):
