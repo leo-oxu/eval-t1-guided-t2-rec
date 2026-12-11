@@ -1,11 +1,24 @@
 """Figures of the report (Figs. 2-7), made only from files the notebooks wrote.
 
-Usage:
-    python report/make_figures.py --root /content/drive/MyDrive/t1t2   # project folder
+Usage (from the repo root):
     python report/make_figures.py --root path/to/report_bundle          # unzipped bundle
-Needs metrics/ and meta/ from notebooks 01-04 and figures/report_qual_test/ from
-t1t2.report.qualitative_cases. Writes PDF + PNG to report/paper/fig/ (--out to change).
-Fig. 1 (the pipeline diagram) is drawn in LaTeX (TikZ) in report/paper/main.tex.
+    python report/make_figures.py --root /content/drive/MyDrive/t1t2   # or the project folder
+
+Needs ``metrics/`` and ``meta/`` from notebooks 01-04, ``figures/poster_panels_test/``
+(notebook 04, for the zoom box) and ``figures/report_qual_test/`` (``t1t2.report.
+qualitative_cases``); all are in the report bundle. Writes ``<name>.pdf`` and
+``<name>.png`` to ``report/paper/fig/`` (``--out`` to change):
+
+    Fig. 2  fig_methods_R8   every method on the median-gain test slice, R = 8
+    Fig. 3  fig_quant        SSIM vs R, and the T1 gain per subject
+    Fig. 4  fig_err_vs_R     error maps of the two MoDL models at R = 4, 8, 12
+    Fig. 5  fig_robust       T1 gain under shifts, rotation and wrong / degraded guides
+    Fig. 6  fig_perturb_R8   MoDL + T1 given each perturbed guide, R = 8
+    Fig. 7  fig_failure      T1 gain vs the slice-to-slice spread of the T1-T2 shift
+
+Fig. 1 (the pipeline diagram) is drawn in LaTeX (TikZ) in ``report/paper/main.tex``.
+Fonts: matplotlib uses "Liberation Serif" or "TeX Gyre Termes" (Times-like, as in
+the paper) if installed, otherwise falls back to DejaVu Serif; only the look changes.
 """
 import argparse
 import json
@@ -44,11 +57,13 @@ ZS = None                   # zoom box of figure (a), read from poster_panels_te
 
 
 def load(name):
+    """Arrays (dict) and metadata (dict) of one case saved by ``t1t2.report.qualitative_cases``."""
     d = np.load(Q / f"{name}.npz")
     return {k: d[k] for k in d.files}, json.load(open(Q / f"{name}.json"))
 
 
 def crop_box(hm, pad=6):
+    """Square crop (row slice, column slice) around the head mask ``hm`` [256, 256], ``pad`` px margin."""
     r = np.flatnonzero(hm.any(1)); c = np.flatnonzero(hm.any(0))
     r0, r1 = max(r[0] - pad, 0), min(r[-1] + pad + 1, hm.shape[0])
     c0, c1 = max(c[0] - pad, 0), min(c[-1] + pad + 1, hm.shape[1])
@@ -60,6 +75,7 @@ def crop_box(hm, pad=6):
 
 
 def show(ax, img, cmap="gray", vmin=0, vmax=1, label=None, lc="white"):
+    """One image panel without ticks or frame; ``label`` is written in the lower-left corner."""
     ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
     ax.set_xticks([]); ax.set_yticks([])
     for s in ax.spines.values():
@@ -70,6 +86,7 @@ def show(ax, img, cmap="gray", vmin=0, vmax=1, label=None, lc="white"):
 
 
 def save(fig, name):
+    """Write ``<OUT>/<name>.pdf`` and ``.png`` and close the figure."""
     fig.savefig(OUT / f"{name}.pdf", bbox_inches="tight", pad_inches=0.01)
     fig.savefig(OUT / f"{name}.png", bbox_inches="tight", pad_inches=0.01, dpi=150)
     plt.close(fig)
@@ -123,7 +140,7 @@ def fig_methods():
 
 
 # --------------------------------------------------------------------------
-# Fig. 3: error maps of the two MoDL models at R = 4, 8, 12 (same slice)
+# Fig. 4: error maps of the two MoDL models at R = 4, 8, 12 (same slice)
 # --------------------------------------------------------------------------
 def fig_err_vs_R():
     fig, axs = plt.subplots(3, 4, figsize=(COLW, 2.62), gridspec_kw=dict(wspace=0.03, hspace=0.04))
@@ -159,7 +176,7 @@ def fig_err_vs_R():
 
 
 # --------------------------------------------------------------------------
-# Fig. 4: metrics vs R and per-subject gains
+# Fig. 3: metrics vs R and per-subject gains
 # --------------------------------------------------------------------------
 def fig_quant():
     s = pd.read_csv(B / "metrics/eval_main_summary_test.csv")
@@ -296,11 +313,11 @@ def fig_failure():
     ax.set(xlabel="spread of the per-slice T1$\\to$T2 shift (px, std over 18 slices)", ylabel=r"$\Delta$SSIM at $R=8$")
     ax.grid(color=GRID, lw=0.4); ax.set_axisbelow(True)
     ax.legend(loc="upper right", frameon=False, handlelength=1, borderaxespad=0.1, markerscale=1.6)
-    worst = "2022101102"
+    d, meta = load("methods_worst_R8")
+    worst = meta["scan_id"]             # the subject of panel (b): lowest R = 8 gain on test (2022101102)
     ax.annotate("subject in (b)", (spread[worst], t[worst]), xytext=(1.6, -0.115), fontsize=6, color=TEXT,
                 arrowprops=dict(arrowstyle="-", lw=0.5, color=TEXT))
     ax.set_title("(a)", loc="left", fontsize=7.5)
-    d, meta = load("methods_worst_R8")
     tgt, hm = d["target"], d["head_mask"]
     cr = crop_box(hm); vmax = np.percentile(tgt[hm], 99.5)
     diff = np.abs(d["modl_t2"] - tgt) - np.abs(d["modl_t1"] - tgt)
@@ -320,6 +337,7 @@ def fig_failure():
 
 
 def main(root: Path, out: Path) -> None:
+    """Make Figs. 2-7 from the results under ``root`` into ``out``."""
     global B, Q, OUT, ZS
     B, Q, OUT = root, root / "figures" / "report_qual_test", out
     OUT.mkdir(parents=True, exist_ok=True)
@@ -337,6 +355,6 @@ def main(root: Path, out: Path) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Report figures 2-7")
     ap.add_argument("--root", required=True, type=Path, help="project folder or unzipped report bundle")
-    ap.add_argument("--out", type=Path, default=HERE / "paper" / "fig")
+    ap.add_argument("--out", type=Path, default=HERE / "paper" / "fig", help="output folder (default report/paper/fig)")
     a = ap.parse_args()
     main(a.root, a.out)

@@ -2,12 +2,20 @@
 
 Reads only the files written by the notebooks (or the report bundle made by
 ``t1t2.report.export_bundle``); trains or reconstructs nothing. Each printed line
-names the report section it supports, so a reader can check any claim.
+starts with the report section it supports (e.g. ``[4.2]``), so a reader can
+check any claim.
 
-Usage:
-    python report/report_numbers.py --root /content/drive/MyDrive/t1t2   # project folder
+Usage (from the repo root):
     python report/report_numbers.py --root path/to/report_bundle          # unzipped bundle
-Writes report/numbers.txt next to this script (and prints the same lines).
+    python report/report_numbers.py --root /content/drive/MyDrive/t1t2   # or the project folder
+
+Prints the lines and writes them to ``report/numbers.txt`` (``--out`` to change).
+The committed ``report/numbers.txt`` is the output for the final results.
+Reads: ``metrics/eval_{main_summary,paired,gains_summary,e3}_test.csv``,
+``metrics/eval_alignment_val.csv``, ``metrics/classical_lambda.json``,
+``metrics/classical_convergence.csv``, ``meta/{alignment,preprocess_log}.csv``,
+``meta/audit_summary.json``, ``runs/runs_summary.csv`` and two JSON files under
+``figures/`` (all in the bundle).
 """
 from __future__ import annotations
 
@@ -19,20 +27,23 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+HERE = Path(__file__).resolve().parent
 LINES: list[str] = []
 
 
 def out(section: str, text: str) -> None:
+    """Print one line ``[section] text`` and keep it for the output file."""
     line = f"[{section}] {text}"
     LINES.append(line)
     print(line)
 
 
 def read(root: Path, rel: str, **kw) -> pd.DataFrame:
+    """A CSV under ``root``, with scan IDs kept as strings."""
     return pd.read_csv(root / rel, dtype={"scan_id": str}, **kw)
 
 
-def main(root: Path) -> None:
+def main(root: Path, out_path: Path = HERE / "numbers.txt") -> None:
     m = read(root, "metrics/eval_main_summary_test.csv")
     p = read(root, "metrics/eval_paired_test.csv")
     g = read(root, "metrics/eval_gains_summary_test.csv")
@@ -135,10 +146,12 @@ def main(root: Path) -> None:
         out("Fig. 7", f"worst-subject slice SSIM: T2-only {j['metrics']['modl_t2']['ssim']:.3f}, "
                       f"+T1 {j['metrics']['modl_t1']['ssim']:.3f}")
 
-    (Path(__file__).with_name("numbers.txt")).write_text("\n".join(LINES) + "\n")
+    Path(out_path).write_text("\n".join(LINES) + "\n")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", required=True, type=Path, help="project folder or unzipped report bundle")
-    main(ap.parse_args().root)
+    ap.add_argument("--out", type=Path, default=HERE / "numbers.txt", help="output file (default report/numbers.txt)")
+    a = ap.parse_args()
+    main(a.root, a.out)

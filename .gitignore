@@ -4,5 +4,19 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 
-# kept local only
+# results downloaded from the GitHub release (see report/README.md)
+report_bundle/
+*.zip
+
+# LaTeX build files (report/paper)
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# local notes, not part of the repository
 T1-Assisted T2 Reconstruction Project Plan.md

@@ -12,10 +12,14 @@ Run from the repo root:  python -m pytest tests -q
 
 import io
 import json
+import os
 import re
+import subprocess
+import sys
 import zipfile
 from contextlib import redirect_stdout
 from dataclasses import asdict
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -29,6 +33,7 @@ from t1t2.preprocess import process_subject
 
 from tests.synth import make_dataset
 
+REPO = Path(__file__).resolve().parents[1]
 TEST = ["2022030101", "2022030102", "2022030103"]
 VAL = ["2022020101", "2022020102", "2022020103"]            # only named in the fabricated validation files
 TINY = dict(K=1, cg_iters=2, base=8, num_workers=0)
@@ -224,3 +229,35 @@ def test_export_bundle(project, tmp_path):
     assert not any(n.startswith("metrics/") and n.endswith((".csv", ".json")) and "fingerprint" not in n
                    for n in small)
     assert "metrics/eval_cache_test_fingerprint.json" in small and "runs/runs_summary.csv" in small
+
+
+def test_report_scripts_run_on_the_bundle(project, tmp_path):
+    """report/make_tables.py, make_figures.py and report_numbers.py on an unzipped
+    bundle, as in the README (outputs to tmp_path: the committed files are not touched)."""
+    z = report.export_bundle(project["root"], out_zip=tmp_path / "report_bundle.zip")
+    bundle = tmp_path / "report_bundle"
+    with zipfile.ZipFile(z) as zf:
+        zf.extractall(bundle)
+
+    def run(script, out):
+        r = subprocess.run([sys.executable, str(REPO / "report" / script), "--root", str(bundle), "--out", str(out)],
+                           capture_output=True, text=True, cwd=REPO, env=dict(os.environ, MPLBACKEND="Agg"))
+        assert r.returncode == 0, r.stderr[-3000:]
+        return r.stdout
+
+    run("make_tables.py", tmp_path / "tab")
+    paired = pd.read_csv(bundle / "metrics" / "eval_paired_test.csv")
+    d12 = paired[(paired.ref == "target") & (paired.R == 12) & (paired.metric == "ssim")].diff_mean.iloc[0]
+    tab = (tmp_path / "tab" / "paired.tex").read_text()
+    assert f"2-rep. & 12 & ${d12:+.3f}$" in tab and "5-rep. & 4 &" in tab
+    assert r"\label{tab:main}" in (tmp_path / "tab" / "main.tex").read_text()
+
+    stdout = run("report_numbers.py", tmp_path / "numbers.txt")
+    lines = (tmp_path / "numbers.txt").read_text().splitlines()
+    assert lines == stdout.splitlines()
+    assert any(x.startswith(f"[4.2] R=12: dSSIM {d12:+.4f}") for x in lines)
+    assert lines[-1].startswith("[Fig. 7] worst-subject slice SSIM")
+
+    run("make_figures.py", tmp_path / "fig")
+    figs = ("fig_methods_R8", "fig_quant", "fig_err_vs_R", "fig_robust", "fig_perturb_R8", "fig_failure")
+    assert {p.name for p in (tmp_path / "fig").iterdir()} == {f"{f}{e}" for f in figs for e in (".pdf", ".png")}
