@@ -1,0 +1,267 @@
+% CSC2529 final project report -- CVPR 2026 template (course version)
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage{cvpr}              % camera-ready version (no line numbers, no review header)
+
+\input{preamble}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,backgrounds}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\newcommand{\Ahat}{\mathbf{A}}
+
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\def\paperID{*****}
+\def\confName{CVPR}
+\def\confYear{2026}
+
+\title{When Does T1 Help? A Controlled Study of T1-Guided Reconstruction\\ of Undersampled Low-Field T2 MRI}
+
+\author{Shenxiaozhu Xu \qquad Jackie Tran\\
+University of Toronto\\
+{\tt\small CSC2529 Computational Imaging, Fall 2026}
+}
+
+\begin{document}
+\maketitle
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{abstract}
+Low-field (${<}1$\,T) MRI scanners are affordable but have low signal-to-noise ratio, so T2-weighted scans are averaged over several repetitions and take long. A fully sampled T1 scan of the same anatomy is usually acquired in the same exam and could guide a faster, undersampled T2 scan. Prior guided methods report gains, but rarely say \emph{when} the guide helps and when it hurts. We train the same unrolled network (MoDL) twice, with and without T1, size-matched to within 0.06\% of parameters, on raw 4-coil k-space from the 0.3\,T M4Raw dataset. We undersample a single noisy T2 repetition by acceleration factors $R=4$, 8 and 12, align T1 using only the 12 auto-calibration lines, and test on 25 held-out subjects with paired statistics. The T1 gain grows with acceleration: SSIM improves by $+0.006$ (not significant), $+0.047$ and $+0.112$ (both significant) at $R=4$, 8 and 12. The gain is lost after a 1--2\,px shift along phase encoding. With a blank or wrong-subject T1, the guided model does worse than the unguided one. The gain also falls in subjects whose T1--T2 shift varies from slice to slice, a sign of head motion. We turn these findings into concrete method-design rules. Code: \url{https://github.com/leo-oxu/eval-t1-guided-t2-rec}.
+\end{abstract}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+\label{sec:intro}
+
+MRI measures the Fourier transform of the image (\emph{k-space}) one line at a time, so scan time grows with the number of phase-encoding (PE) lines. Skipping lines (undersampling by a factor $R$) shortens the scan but makes reconstruction an ill-posed inverse problem: many images agree with the few lines that were kept. Classical answers are parallel imaging with several receive coils~\cite{pruessmann1999sense,griswold2002grappa} and compressed sensing with sparsity priors~\cite{lustig2007sparse}. Unrolled networks such as MoDL~\cite{aggarwal2019modl} and variational networks~\cite{hammernik2018varnet,sriram2020e2evarnet} now give the best results. They alternate a learned denoiser with a data-consistency step that keeps the physics in the loop.
+
+The problem is harder at low field. Permanent-magnet scanners below 1\,T are cheaper to buy and run, but their signal-to-noise ratio (SNR) is much lower~\cite{marques2019lowfield}. In the M4Raw dataset (0.3\,T)~\cite{lyu2023m4raw}, each contrast is acquired two or more times and averaged to reach clinical quality. T2-weighted images carry most of the clinical information on fluid and oedema. So at low field, an accelerated T2 must remove aliasing \emph{and} noise at the same time.
+
+A clinical exam already contains a T1-weighted scan of the same slices. T1 and T2 differ in contrast but share anatomy: tissue boundaries, ventricles and the skull outline. Many works feed T1 into the reconstruction of an undersampled T2, from structure-guided regularizers~\cite{bilgic2011bcs,ehrhardt2016dtv} to deep networks~\cite{xiang2018ultrafast,xiang2019fusion,zhou2020dudornet,dar2020priorguided,polak2020jvn}. Most of these works report a comparison in which the guided network outperforms an unguided one, without isolating the contribution of the guide. The guided and unguided models usually share an architecture~\cite{xiang2018ultrafast,xiang2019fusion,zhou2020dudornet,polak2020jvn}, but the extra guide input changes the model, and none of these works reports the parameter counts of both models. Xiang \etal compare them at a single acceleration~\cite{xiang2018ultrafast,xiang2019fusion}, some use magnitude images rather than raw multi-coil k-space~\cite{xiang2019fusion,dar2020priorguided}, and most use a guide that was co-registered to the target during preprocessing~\cite{xiang2018ultrafast,xiang2019fusion,dar2020priorguided,polak2020jvn}. Because T1 and T2 are acquired minutes apart, the head can move and the scanner can drift between them, so the two images are not perfectly registered in practice. In M4Raw, for example, T1 is acquired before T2 and the images are shifted by about 1.7\,px on average, mainly along frequency encoding (FE). Recent methods address alignment~\cite{xuan2022alignment} and how far to trust the guide~\cite{atalik2026tgvn}, and two recent works run guided reconstruction on M4Raw itself~\cite{atalik2026tgvn,rao2026cosmorecnet}. Yet, to our knowledge, no study measures how the T1 benefit depends on acceleration, misalignment and guide quality at low field.
+
+In this work, we conduct such a study. We use one standard backbone, MoDL with conjugate-gradient data consistency, and train it twice with identical data, training budget and size. The two models differ only in one additional input channel that carries T1, so that differences in performance can be attributed to the guide. The setting is chosen to be realistic: the input is a single T2 repetition and is therefore both noisy and aliased, the forward model uses all four receive coils, and at test time T1 is aligned using only the 12 fully sampled central lines (auto-calibration signal, ACS) of the undersampled T2, never the fully sampled T2.
+
+We compare the two models with zero-filled and FISTA-TV baselines at $R=4$, 8 and 12, using per-subject paired tests (\cref{tab:main,tab:paired}). The T1 gain increases with acceleration, from a non-significant change at $R=4$ to $+0.112$ SSIM at $R=12$, where the guided model closes 54\% of the SSIM gap between the unguided model and a fully sampled single repetition. We then map the robustness of the guided model (\cref{fig:robust,fig:perturb}). The gain is more sensitive to shifts along PE than along FE and is lost after 1--2\,px or 2--4$^\circ$ of misalignment, and a wrong or blank guide makes the result worse than using no guide. Finally, a failure analysis (\cref{fig:failure}) shows that the subjects in whom T1 degrades the reconstruction are those whose T1--T2 shift varies across slices, a sign of head motion that a single rigid shift cannot correct. We translate each of these findings into a rule for method design (\cref{sec:discussion}).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Accelerated MRI reconstruction.}
+Parallel imaging uses coil sensitivity maps (SENSE~\cite{pruessmann1999sense}, ESPIRiT~\cite{uecker2014espirit}) or k-space interpolation (GRAPPA~\cite{griswold2002grappa}) to fill in skipped lines. Compressed sensing adds a sparsity prior, \eg total variation (TV)~\cite{rudin1992tv,lustig2007sparse}, solved with proximal methods such as FISTA~\cite{beck2009fista}. These methods are well understood but lose detail at high $R$, and their regularization weight must be hand-tuned. Unrolled networks~\cite{aggarwal2019modl,hammernik2018varnet,schlemper2018cascade,sriram2020e2evarnet} learn the prior and keep the forward model in every iteration. MoDL~\cite{aggarwal2019modl} shares one CNN denoiser across all iterations and solves data consistency exactly with conjugate gradient (CG). This makes it small and data-efficient, which matters for the few hundred training volumes at low field. All of these methods use a single contrast. However, most of them are developed on high-field data (\eg fastMRI~\cite{zbontar2018fastmri}), where noise is less of a concern.
+
+\paragraph{Multi-contrast guided reconstruction.}
+Early guided methods are classical. Bayesian compressed sensing shares gradient sparsity across contrasts~\cite{bilgic2011bcs}. Structure-guided and directional TV~\cite{ehrhardt2016dtv} penalize T2 edges less where the guide has edges. They need no training, but they assume that edges are shared and the images are aligned. Deep guided methods feed T1 to a CNN: as an extra input channel of a Dense U-Net~\cite{xiang2018ultrafast,xiang2019fusion}, as a prior in a dual-domain recurrent network (DuDoRNet~\cite{zhou2020dudornet}), as conditioning of a GAN~\cite{dar2020priorguided}, or by joint reconstruction of several undersampled contrasts (jVN~\cite{polak2020jvn}). Most of these works report gains on high-field or magnitude data, and few test misregistered or degraded guides systematically. jVN showed, with simulated in-plane motion, that a joint network trained on registered images can become worse than single-contrast reconstruction~\cite{polak2020jvn}. Similarly, a multi-contrast DuDoRNet has been reported to fall below its single-contrast counterpart when the reference image is of low quality or missing~\cite{gao2024dudouninext}.
+
+\paragraph{Robust use of the guide.}
+Xuan \etal~\cite{xuan2022alignment} showed that small misalignment between contrasts degrades guided reconstruction, and added a spatial-alignment network trained jointly with the reconstruction. Two recent works use M4Raw. TGVN~\cite{atalik2026tgvn} adds the side information as an extra data-consistency-like term with a learned trust weight, so the network can limit how much it relies on the guide. It reports fewer hallucinations than guided baselines at high acceleration. CoSMo-RecNet~\cite{rao2026cosmorecnet} learns a content/style prior from public images and trains a light unrolled network on a handful of raw scans. It targets guided reconstruction with very few training subjects. These works propose new mechanisms and evaluate them under a single alignment condition. How a standard guided model degrades as acceleration, misalignment and guide quality change, and therefore why and when mechanisms such as TGVN's trust weight or Xuan \etal's alignment network are needed, thus remains unexplained.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Method}
+\label{sec:method}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=2pt, minimum height=0.95cm, fill=white},
+  data/.style={box, fill=gray!10},
+  net/.style={box, fill=blue!8, draw=blue!60!black},
+  dc/.style={box, fill=orange!10, draw=orange!70!black},
+  arr/.style={-{Stealth[length=1.8mm]}, semithick}]
+\node[data, text width=1.55cm] (y)  at (0.85,0)   {undersampled T2 $\mathbf{y}$\\ 1 rep., 4 coils};
+\node[box,  text width=1.15cm] (x0) at (2.5,0)    {$\mathbf{x}_0{=}\Ahat^{H}\mathbf{y}$};
+\node[net,  text width=1.65cm] (D)  at (4.4,0)    {denoiser $D_\theta$\\ residual U-Net};
+\node[dc,   text width=1.85cm] (cg) at (6.75,0)   {data consistency\\ \cref{eq:dc}, 6 CG steps};
+\node[data, text width=1.6cm] (t1) at (0.85,-1.85) {fully\,sampled\,T1\\ 3-rep.\ average};
+\node[box,  text width=1.35cm] (al) at (2.55,-1.85) {T1$\to$T2 shift from 12 ACS lines};
+\node[box,  text width=1.55cm] (out) at (6.95,-1.85) {output $|\mathbf{x}_K|$\\ (L1 loss in training)};
+\draw[arr] (y) -- (x0);
+\draw[arr] (x0) -- node[above]{$\mathbf{x}_k$} (D);
+\draw[arr] (D) -- node[above]{$\mathbf{z}_k$} (cg);
+\draw[arr] (t1) -- (al);
+\draw[arr] (al.east) -| node[pos=0.72, right, align=left]{aligned $\mathbf{t}$\\(T1 model only)} ($(D.south west)!0.22!(D.south east)$);
+\draw[arr] ($(cg.south west)!0.3!(cg.south east)$) -- ++(0,-0.4) -| node[pos=0.25, below]{$\mathbf{x}_{k+1}$} ($(D.south west)!0.78!(D.south east)$);
+\draw[arr] ($(cg.south west)!0.85!(cg.south east)$) -- node[right, pos=0.45]{$k{=}K$} ($(out.north west)!0.75!(out.north east)$);
+\draw[arr, densely dashed] (y.north) -- ++(0,0.7) -| node[pos=0.25, above]{$\mathbf{y}$, coil maps $\mathbf{S}$, mask $\mathbf{M}$} (cg.north);
+\begin{scope}[on background layer]
+\node[draw=gray!70, dashed, rounded corners=3pt, fit=(D)(cg), inner xsep=4pt, inner ysep=3pt] (loop) {};
+\end{scope}
+\node[font=\scriptsize, text=gray!50!black, anchor=south west, inner sep=1pt] at (loop.north west) {repeat $K{=}5$ times, shared weights};
+\end{tikzpicture}
+\caption{\textbf{MoDL with and without T1.} Starting from the coil-combined zero-filled image $\mathbf{x}_0$, one residual U-Net $D_\theta$ and one exact data-consistency step alternate $K=5$ times with shared weights. The T1-assisted model differs from the T2-only control \emph{only} in the third input channel $\mathbf{t}$: the T1 image shifted with a translation estimated from the 12 ACS lines of the undersampled T2, so no fully sampled T2 data are used at test time.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Forward model and data}
+\label{sec:forward}
+Let $\mathbf{x}\in\mathbb{C}^{N}$ be the complex T2 image of one slice ($N=256\times256$) and $\mathbf{y}$ the measured k-space of $C=4$ coils. The multi-coil forward model is
+\begin{equation}
+\mathbf{y}=\Ahat\mathbf{x}+\boldsymbol{\varepsilon},\qquad \Ahat=\mathbf{M}\mathbf{F}\mathbf{S},
+\label{eq:forward}
+\end{equation}
+where $\mathbf{S}=[\mathbf{S}_1;\dots;\mathbf{S}_C]$ stacks the coil sensitivity maps, $\mathbf{F}$ is the centred orthonormal 2D FFT applied per coil, $\mathbf{M}$ keeps the sampled PE lines, and $\boldsymbol\varepsilon$ is complex Gaussian noise. We estimate $\mathbf{S}$ with ESPIRiT~\cite{uecker2014espirit} (SigPy~\cite{ong2019sigpy}; kernel width 4, threshold 0.02, no cropping) from the ACS lines of each repetition, so that $\sum_c|\mathbf{S}_c|^2=1$ and $\|\Ahat\|\le1$.
+
+M4Raw~\cite{lyu2023m4raw} provides raw k-space of 183 healthy volunteers on a 0.3\,T scanner with a 4-channel head coil: 18 axial slices of 5\,mm, with T1 and T2 acquired as separate repetitions. Only 195 of the 256 PE lines are acquired. We use the released split: 128 training, 30 validation and 25 test subjects. Training and validation subjects have 3 T2 repetitions, test subjects have 6. We define masks on the acquired lines only. A mask at net acceleration $R$ keeps $\mathrm{round}(195/R)$ lines: the 12 ACS lines around the k-space centre, plus equispaced outer lines, \ie 49, 24 and 16 lines at $R=4$, 8 and 12. Following Shimron \etal~\cite{shimron2022crimes}, we undersample the raw multi-coil k-space rather than processed magnitude images, which avoids ``data crimes'' that can inflate reconstruction quality.
+
+\paragraph{Input, reference and normalization.}
+The input is \emph{one} T2 repetition, undersampled. No fully sampled, noise-free T2 exists, so the reference is the average of the SENSE-combined magnitude images $|\mathbf{S}^H\mathbf{F}^H\mathbf{y}_r|$ of two \emph{other} repetitions $r$. The input noise is therefore independent of the reference noise. Repetitions are not phase-coherent (minimum coherence 0.29 in our audit), so we average magnitudes, as in M4Raw. We use SENSE rather than root-sum-of-squares references because RSS raises the noise floor in dark tissue and all methods here produce SENSE-type images. On test subjects we also report a secondary reference averaged over all five other repetitions. Each slice is divided by the 99th percentile of the zero-filled RSS image of the \emph{undersampled input}. All images of a case share this factor, and no fully sampled data enter the normalization.
+
+\subsection{MoDL with and without T1}
+\label{sec:modl}
+MoDL~\cite{aggarwal2019modl} solves $\min_{\mathbf{x}}\|\Ahat\mathbf{x}-\mathbf{y}\|_2^2+\lambda\|\mathbf{x}-D_\theta(\mathbf{x},\mathbf{t})\|_2^2$ by alternating, for $k=0,\dots,K{-}1$,
+\begin{align}
+\mathbf{z}_k &= D_\theta(\mathbf{x}_k,\mathbf{t}),\label{eq:denoise}\\
+\mathbf{x}_{k+1} &= \argmin_{\mathbf{x}}\|\Ahat\mathbf{x}-\mathbf{y}\|_2^2+\lambda\|\mathbf{x}-\mathbf{z}_k\|_2^2\nonumber\\
+&=(\Ahat^H\Ahat+\lambda\mathbf{I})^{-1}(\Ahat^H\mathbf{y}+\lambda\mathbf{z}_k),\label{eq:dc}
+\end{align}
+starting from $\mathbf{x}_0=\Ahat^H\mathbf{y}$. \Cref{eq:dc} is the data-consistency (DC) step. Its normal operator $\Ahat^H\Ahat+\lambda\mathbf{I}$ is Hermitian positive definite, and we solve it with 6 differentiable CG iterations warm-started at $\mathbf{z}_k$. The scalar $\lambda=e^{\ell}$ is learned (initial value 0.05). A larger $\lambda$ trusts the denoiser output more. We use $K=5$ unrolls that share all weights (\cref{fig:pipeline}).
+
+The denoiser $D_\theta$ is a residual 3-level U-Net~\cite{ronneberger2015unet} with 32--64--128 channels, two $3{\times}3$ convolutions per level, GroupNorm~\cite{wu2018groupnorm} (8 groups) and LeakyReLU (slope 0.1). Its input is $[\operatorname{Re}\mathbf{x}_k,\operatorname{Im}\mathbf{x}_k]$ for the T2-only control and $[\operatorname{Re}\mathbf{x}_k,\operatorname{Im}\mathbf{x}_k,\mathbf{t}]$ for the T1-assisted model, in which T1 enters as an extra input channel as in Xiang \etal~\cite{xiang2018ultrafast}. Its output is added to $\mathbf{x}_k$ as a complex residual. The T1 channel enters at \emph{every} unroll, because the shared denoiser is applied five times. The last convolution is initialized to zero, so before training both models are exactly iterated CG-SENSE. The two models differ only in the 288 weights of the extra input channel: 467{,}555 vs.\ 467{,}843 parameters (+0.06\%).
+
+\paragraph{T1 guide and alignment.}
+The guide $\mathbf{t}$ is the magnitude T1 image averaged over three repetitions, divided by its own per-slice 99th percentile. We align T1 to T2 with a per-subject in-plane translation. It is estimated by sub-pixel phase correlation~\cite{guizar2008registration} (upsampling 20) between gradient-magnitude edge maps, because T1 and T2 have partly inverted contrast but shared edges. We take the median over the 18 slices and apply it as a Fourier shift (no interpolation blur). The shift is estimated in two ways. For \emph{training pairs}, we use the fully sampled T2. At \emph{validation and test time}, we use only the T2 image formed from the 12 ACS lines of the input repetition, compared with T1 low-pass filtered in the same way. This is what a real accelerated scan would have. Over all 183 subjects, the T1-to-T2 shift is $1.73\pm1.03$\,px along FE and $-0.08\pm0.78$\,px along PE. This pattern is consistent with a drift of the main field $B_0$ between the T1 scan, acquired first, and the T2 scan, acquired last~\cite{lyu2023m4raw}. A $B_0$ drift changes the resonance frequency, and because frequency maps to position along the FE axis, it displaces the image along FE only. Low-field permanent magnets are known to drift~\cite{lyu2023m4raw}, for example with temperature, so this is the likely cause of the shift.
+
+\subsection{Baselines}
+\label{sec:baselines}
+\textbf{Zero-filled} is $|\Ahat^H\mathbf{y}|$, the coil-combined image of the undersampled data. \textbf{FISTA-TV} is classical compressed sensing with the same 4-coil model:
+\begin{equation}
+\hat{\mathbf{x}}=\argmin_{\mathbf{x}}\tfrac12\|\Ahat\mathbf{x}-\mathbf{y}\|_2^2+\mu\,\mathrm{TV}(\mathbf{x}),
+\label{eq:tv}
+\end{equation}
+with isotropic TV of the complex image~\cite{rudin1992tv}. We solve it with monotone FISTA~\cite{beck2009fista} for 100 iterations (step $1/\|\Ahat^H\Ahat\|$). The TV proximal step uses 10 warm-started dual iterations of fast gradient projection~\cite{beck2009tv}. We select $\mu$ from a logarithmic grid ($10^{-4}$ to $10^{-1}$) to maximize the mean SSIM on the first 10 validation subjects in scan-ID order, which gives $\mu=0.03$ at $R=4$ and $0.01$ at $R=8$ and 12. With $\mu$ fixed, zero-filled and FISTA-TV are evaluated on all 30 validation subjects and, once at the end, on the 25 test subjects. The result is converged: doubling the iterations changes SSIM by less than $10^{-4}$. \textbf{MoDL (T2 only)} is the unguided control. We also report the fully sampled input repetition itself (``fully sampled, 1 rep.''). It is not a method but shows how far a single noisy repetition is from the reference.
+
+\subsection{Implementation and training}
+\label{sec:impl}
+Each training item is one (subject, input repetition) pair. The other two repetitions form the target, and all three repetitions take turns as input. This gives $128\times3\times18=6{,}912$ slices per epoch. We minimize the L1 loss between $|\mathbf{x}_K|$ and the target inside a head mask. For each slice, we compute the head mask from the mean root-sum-of-squares image over all T2 repetitions. We smooth this image with a Gaussian filter ($\sigma=2$\,px) and keep the pixels above a threshold set 10\% of the way from the background level (the mean of the four $24{\times}24$-pixel image corners) to the 99th percentile. We then keep the largest connected component and apply morphological closing and hole filling, so the mask covers the whole head, including the scalp. The mask is used only in the loss and the metrics, never as a network input. We optimize with Adam~\cite{kingma2015adam} at a learning rate of $10^{-4}$ with cosine decay over 12 epochs, and keep the epoch with the best validation SSIM (validation uses input repetition 0 with fixed masks). A separate model is trained for each $R$ and each variant, giving 6 models. Test subjects were used only once, after all choices were frozen, and never for tuning, normalization, registration or model selection.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Experiments}
+\label{sec:experiments}
+
+\paragraph{Metrics and statistics.}
+We report SSIM~\cite{wang2004ssim} ($7{\times}7$ uniform window, $K_1{=}0.01$, $K_2{=}0.03$), PSNR and NRMSE${}=\|\hat{\mathbf{x}}-\mathbf{x}_{\mathrm{ref}}\|/\|\mathbf{x}_{\mathrm{ref}}\|$. All three are computed on magnitudes inside the head mask of \cref{sec:impl}, which includes the scalp. PSNR and SSIM use a dynamic range $L$ equal to the maximum reference intensity inside the head mask, computed per slice. SSIM is averaged over mask pixels. Each metric is first averaged over the 18 slices of a subject, and subjects are treated as independent samples. Tables report the mean$\,\pm\,$std of these per-subject values over the 25 test subjects, and all statistical tests are computed on them. We test the T1 gain with the two-sided Wilcoxon signed-rank test~\cite{wilcoxon1945} on the 25 paired per-subject differences. All experiments use the same input repetition and the same masks for every method.
+
+\input{tab/main}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig_methods_R8.pdf}
+\caption{\textbf{All methods on one test slice at $R=8$} (24 of 195 lines). The slice was chosen by a fixed rule: among slices 6--12 of all test subjects, the one whose T1 gain is closest to the median (+0.056 SSIM). Labels give SSIM\,/\,PSNR against the reference. Row 2 enlarges the box drawn on the reference. Row 3 shows absolute errors on a common scale. The left panel shows $|e_{\mathrm{T2}}|-|e_{\mathrm{T1}}|$: blue where adding T1 lowers the error. Zero-filled and FISTA-TV keep the coherent aliasing of equispaced sampling. MoDL removes it but blurs the ventricle borders and septum. With T1, these edges are sharper (blue on the ventricle borders and cortex).}
+\label{fig:methods}
+\end{figure*}
+
+\subsection{Main comparison}
+\label{sec:main}
+\Cref{tab:main} and \cref{fig:methods} compare all methods. Both MoDL models beat the classical baselines by a wide margin at every $R$. At $R=8$, the T2-only MoDL reaches SSIM 0.640 against 0.461 for FISTA-TV and 0.388 for zero-filled. FISTA-TV improves over zero-filled clearly at $R=4$ but only slightly at $R=12$. With equispaced 1D sampling, the aliasing is coherent and TV cannot separate it from anatomy (\cref{fig:methods}, FISTA-TV column).
+
+The last row of \cref{tab:main} shows an effect specific to low field. At $R=4$, the T2-only MoDL (SSIM 0.748) already matches the \emph{fully sampled} single repetition (0.747). Against the 5-repetition reference, it exceeds it (0.750 vs.\ 0.703; not shown in the table). The network denoises as well as it de-aliases. This is why we compare against averaged references, and why PSNR differences are small: residual reference noise bounds the PSNR any method can reach.
+
+Runtime favours the learned models. One slice takes 48\,ms with either MoDL (5 unrolls, 30 CG steps), against 246\,ms for 100 FISTA-TV iterations on the same GPU. The T1 channel adds no measurable cost. Training each MoDL takes 3--4\,h on a T4, the main cost of the learned approach.
+
+\subsection{How the T1 benefit depends on acceleration}
+\label{sec:gain}
+\input{tab/paired}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/fig_quant.pdf}
+\caption{\textbf{(a)} Test SSIM vs.\ acceleration (mean\,$\pm$\,std over 25 subjects). The dashed line is the fully sampled single repetition. \textbf{(b)} Per-subject T1 gain (SSIM of MoDL\,+\,T1 minus MoDL T2-only). Bars mark the mean, numbers count subjects with a positive gain. The gain grows with $R$, and so does its spread across subjects.}
+\label{fig:quant}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/fig_err_vs_R.pdf}
+\caption{\textbf{The same slice and zoom as \cref{fig:methods} at $R=4$, 8 and 12.} Columns: T2-only MoDL, MoDL\,+\,T1 (labels: slice SSIM), and the error difference $|e_{\mathrm{T2}}|-|e_{\mathrm{T1}}|$ (blue: T1 better). At $R=4$ the two outputs look alike. At $R=12$ the T2-only output blurs the ventricle and septum edges, while MoDL\,+\,T1 keeps them sharper.}
+\label{fig:errR}
+\end{figure}
+
+The central question is whether T1 helps, and by how much. \Cref{tab:paired} and \cref{fig:quant} show that the answer depends strongly on acceleration. At $R=4$ the gain is small: $+0.006$ SSIM and $+0.03$\,dB PSNR. It is not significant ($p=0.052$ for SSIM, $p=0.47$ for PSNR), and 7 of 25 subjects do not improve. With 49 lines, the T2 data alone pin down the image, and T1 has little to add. At $R=8$ the gain is $+0.047$ SSIM and $+0.53$\,dB, and 22 of 25 subjects improve ($p=2.2{\times}10^{-5}$). At $R=12$ it reaches $+0.112$ SSIM and $+1.33$\,dB, with 23 of 25 subjects improving ($p=4.2{\times}10^{-7}$). At $R=12$, the guided model closes 54\% of the SSIM gap between the unguided model (0.539) and the fully sampled single repetition (0.747). The conclusions do not change with the 5-repetition reference (\cref{tab:paired}, lower half).
+
+\Cref{fig:errR} shows where the gain comes from. With few lines, the T2-only network cannot resolve edges along PE and produces a smooth, plausible image. T1 restores the edges it shares with T2: ventricle borders, septum and cortical folds. The two models also learn different $\lambda$. At $R=8$ and 12 the T1 model ends with $\lambda=0.098$ and 0.108, against 0.082 and 0.075 for the T2-only model. With the guide, the network trusts its own denoiser more relative to the data. At $R=4$ both models settle at $\lambda\approx0.10$.
+
+The spread of the gain also grows with $R$ (\cref{fig:quant}b): its std is 0.014, 0.039 and 0.058. Even at $R=12$, two subjects get worse. The rest of this section asks why.
+
+\subsection{Robustness to misalignment}
+\label{sec:misalign}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig_robust.pdf}
+\caption{\textbf{Robustness of the T1 gain on the test set} (mean\,$\pm$\,std over subjects of the SSIM difference to the T2-only model; below 0 means T1 now hurts). The frozen T1 model receives an ACS-aligned T1 with an \emph{extra} error. (a) Shift along FE, (b) shift along PE, (c) in-plane rotation. (d) Degraded or wrong guides: single-repetition T1 instead of the 3-repetition average, the T1 of the next slice, the T1 of another test subject, or an all-zero T1. The gain tolerates sub-pixel errors but is lost after 1--2\,px along PE, 2\,px along FE or 2--4$^\circ$. A blank or wrong T1 is far worse than no T1.}
+\label{fig:robust}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig_perturb_R8.pdf}
+\caption{\textbf{What the frozen T1 model does with a perturbed guide} (same slice as \cref{fig:methods}, $R=8$). Top: the guide it receives. Middle: output and slice SSIM. Bottom: absolute error, common scale. The ``T2 only'' column is the unguided control. A 2\,px PE shift or the adjacent slice adds doubled, misplaced edges. Another subject's T1 imprints edges of a different anatomy into the output. A blank T1, never seen in training, gives a noisy, low-contrast image far worse than the T2-only model.}
+\label{fig:perturb}
+\end{figure*}
+
+T1 is useful only where it is aligned with T2. We test this by giving the frozen T1 model an ACS-aligned T1 with an extra error: shifts from $-2$ to $+4$\,px along FE or PE, rotations of 1--4$^\circ$, or the T1 of the adjacent slice. \Cref{fig:robust}a--c plot the gain over the T2-only model, and \cref{fig:perturb} shows the outputs.
+
+\paragraph{PE errors cost more than FE errors.}
+At $R=8$, a 1\,px shift along PE removes almost all of the gain ($+0.001$), and 2\,px makes T1 harmful ($-0.072$). Along FE, the gain survives $+1$\,px ($+0.045$) and is still positive at $+2$\,px ($+0.008$); negative FE shifts cost more because of the alignment bias described below. Averaged over both signs, a given PE error costs about 1.5 times as much SSIM as the same FE error. The same pattern holds at $R=12$: at 2\,px the gain is $-0.063$ along PE and $+0.051$ along FE. Undersampling removes information only along PE. The network must therefore rely on T1 for PE-direction edges, so a PE-misplaced edge is copied into the output (doubled edges in \cref{fig:perturb}). Along FE, the T2 data still constrain the edge positions. Rotation moves edges along both axes: at $R=8$ and 12, 1$^\circ$ keeps 70--80\% of the gain, and 4$^\circ$ makes T1 harmful at every $R$. Using the T1 of the adjacent 5\,mm slice always hurts ($-0.100$ at $R=8$).
+
+\paragraph{ACS-only alignment leaves a small bias.}
+The FE curves peak at $+0.5$\,px, not at 0: $+0.052$ vs.\ $+0.047$ at $R=8$ and $+0.117$ vs.\ $+0.112$ at $R=12$. On the 30 validation subjects, the ACS-based estimate is $0.30\pm0.12$\,px smaller along FE than the estimate from the fully sampled T2. We have not identified the cause; one candidate is that the ACS image is low-resolution along PE, which changes the edge maps used for correlation. Either way, the test-time shift under-corrects by about the amount the extra $+0.5$\,px puts back. The training pairs were aligned with the full T2, so there is also a small mismatch between training and test conditions. This bias costs about 0.005 SSIM, roughly 10\% of the gain at $R=8$.
+
+\paragraph{Larger $R$ is less sensitive to error.}
+The gain curves are wider at $R=12$. A 1\,px PE error leaves $+0.039$ at $R=12$ but only $+0.001$ at $R=8$. With fewer lines, even a slightly misplaced T1 edge beats no edge. So the benefit of T1 and the tolerance to misalignment both increase with $R$, but the absolute error budget stays at about 1--2\,px.
+
+\subsection{Wrong, missing or noisy guides}
+\label{sec:wrong}
+\Cref{fig:robust}d and \cref{fig:perturb} test guides that are wrong in content. A model that used T1 safely would fall back to T2-only quality (gain $\approx 0$) when the guide is uninformative. Ours does not. With a \textbf{blank} T1 (all zeros), SSIM drops by 0.159, 0.282 and 0.256 below the T2-only model at $R=4$, 8 and 12. With the T1 of \textbf{another subject}, it drops by 0.058, 0.175 and 0.190. In both cases all 25 subjects are worse than with no guide. \Cref{fig:perturb} shows that the wrong-subject guide imprints edges of a different anatomy onto the output, a hallucination that the DC step cannot remove at $R=8$. The blank guide is out of distribution: the model never learned to work without T1. The guided network has learned to depend on T1. It does not just use T1 when T1 helps.
+
+A \textbf{noisy guide} costs part of the gain. Replacing the 3-repetition T1 by a single repetition, as a faster exam would produce, keeps 48\% of the gain at $R=8$ ($+0.022$ vs.\ $+0.047$) and 71\% at $R=12$ ($+0.079$ vs.\ $+0.112$). At $R=4$ it slightly hurts ($-0.005$). The model was trained on the averaged T1, so part of this loss is a train/test mismatch rather than lost information.
+
+\subsection{When T1 fails on real data}
+\label{sec:failure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/fig_failure.pdf}
+\caption{\textbf{When T1 fails on real data.} (a) Per-subject T1 gain at $R=8$ vs.\ the spread (std over the 18 slices, FE and PE combined) of the per-slice T1-to-T2 shift, for validation (squares) and test (circles) subjects. A large spread means the slices disagree on the shift: head motion that one rigid shift cannot correct. (b) The test subject with the largest loss (spread 5.3\,px). The guide is misplaced on some slices, and MoDL\,+\,T1 (SSIM 0.620) is worse than T2-only (0.672). Red in the error difference marks where T1 adds error, along the ventricles and cortex.}
+\label{fig:failure}
+\end{figure}
+
+The perturbations above are synthetic. Do real subjects show the same failure? Three test subjects (four on validation) have a negative gain at $R=8$, although their guides are aligned by the same ACS procedure. For each subject, our data audit records how much the T1-to-T2 shift varies across its 18 slices. A large spread means that the head moved between or during the scans. One per-subject translation cannot then align every slice. \Cref{fig:failure}a plots the gain against this spread. The rank correlation is strong on both sets: Spearman $\rho=-0.73$ ($p=4{\times}10^{-6}$) on the 30 validation subjects and $\rho=-0.68$ ($p=2{\times}10^{-4}$) on the 25 test subjects. Every subject with a spread above 1\,px has a gain below $+0.015$. The worst test subject (\cref{fig:failure}b) has a spread of 5.3\,px and loses 0.047 SSIM. Its ACS-based shift also differs from the full-data estimate by 0.7\,px along FE. The size of the median shift is a weaker predictor ($\rho=-0.45$ on validation, $-0.56$ on test): the alignment step corrects it, but it cannot correct the spread.
+
+This analysis is post hoc and was not used for any modelling choice; the same pattern holds on validation and test subjects. The spread is computed here from fully sampled data. An ACS-only version that could be used at scan time is future work (\cref{sec:discussion}).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Discussion and Future Work}
+\label{sec:discussion}
+
+\paragraph{Summary and implications for method design.}
+T1 guidance is worth adding when the T2 data are scarce. It is not worth it at $R=4$, it is clearly significant at $R=8$, and it is large at $R=12$, where it closes more than half of the gap to a fully sampled single repetition. But a guide fed to the network as an extra input channel is used without checks. Each failure we measured suggests a design rule:
+\begin{itemize}\itemsep0pt
+\item \emph{Sub-pixel sensitivity along PE} $\rightarrow$ alignment must be accurate to well under 1\,px along PE. It should be per-slice, or learned jointly with the reconstruction~\cite{xuan2022alignment}, not a global rigid shift. The small bias of ACS-only alignment suggests training with the same test-time alignment, or with random sub-pixel shift augmentation.
+\item \emph{Copying a wrong guide} $\rightarrow$ the network needs a way to limit its trust in the guide: a trust weight as in TGVN~\cite{atalik2026tgvn}, or ``guide dropout'' during training (blank or mismatched T1 on some batches), so that it falls back to T2-only quality instead of falling below it.
+\item \emph{Noisy guide loses half the gain} $\rightarrow$ denoise or average the guide, or train on the guide quality available at test time.
+\item \emph{Motion predicts failure} $\rightarrow$ a quality gate: estimate the slice-to-slice shift spread from ACS data and switch to the T2-only model when it exceeds about 1\,px.
+\end{itemize}
+
+\paragraph{Limitations.}
+(i) Each model was trained once (seed 0). Per-subject paired tests capture variation across subjects but not across training runs. Validation SSIM was still rising slightly at epoch 12, so both models may be slightly under-trained. (ii) M4Raw contains healthy volunteers only. We could not test the most important clinical risk: a lesion that appears in T2 but not in T1 being suppressed by the guide. Synthetic-lesion experiments are the natural next step. (iii) The reference is itself noisy (two repetitions), and the head mask includes the scalp, so absolute metric values are modest and PSNR differences are compressed. (iv) Training pairs were aligned with fully sampled T2 and test pairs with ACS only. This mismatch is realistic but costs a little performance (\cref{sec:misalign}). (v) All results are at 0.3\,T. At high field, where SNR is not the bottleneck, the balance between denoising and de-aliasing may differ.
+
+\paragraph{Future work.}
+The design rules above define a clear path. Retrain the guided model with random sub-pixel shifts and guide dropout, and check whether the curves in \cref{fig:robust} flatten and the blank-guide result returns to 0. Add a learned per-pixel trust map and compare it with TGVN under the same perturbation protocol. Add synthetic T2-only lesions to measure feature suppression. Make the motion gate work from ACS data alone. Our evaluation code applies every perturbation to a frozen model, so it can serve as a reusable robustness benchmark for any guided reconstruction method on M4Raw.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Conclusion}
+We measured, in a controlled setting, when a fully sampled T1 helps reconstruct a fast, noisy low-field T2. The answer is: at high acceleration, if T1 is aligned to within about 1\,px along phase encoding, and if the head did not move between scans. Outside these conditions, a network that receives T1 as an extra input channel performs worse than no guide, because it trusts the guide unconditionally. Methods that exploit T1 at low field should therefore include alignment, trust control and a motion check.
+
+{
+    \small
+    \bibliographystyle{ieeenat_fullname}
+    \bibliography{main}
+}
+
+\end{document}
