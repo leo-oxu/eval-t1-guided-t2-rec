@@ -134,7 +134,7 @@ and bundle, and the three `report/` scripts. No download and no GPU needed.
 
 The results of our final run (every metric table, figure, dataset summary and the training history of each of
 the six models; no weights, no raw data) are attached to the GitHub release as
-[`report_bundle.zip`](RELEASE_URL). From the repository root:
+[`report_bundle.zip`](https://github.com/leo-oxu/eval-t1-guided-t2-rec/releases/download/v1.0/report_bundle.zip). From the repository root:
 
 ```bash
 unzip report_bundle.zip -d report_bundle                         # report_bundle/ is git-ignored

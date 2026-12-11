@@ -6,7 +6,7 @@ no PyTorch, and no `t1t2` import. Each one runs in seconds.
 
 Their input (`--root`) is either
 
-* the **report bundle**: `report_bundle.zip` from the [GitHub release](RELEASE_URL), unzipped. It is written by
+* the **report bundle**: `report_bundle.zip` from the [GitHub release](https://github.com/leo-oxu/eval-t1-guided-t2-rec/releases/download/v1.0/report_bundle.zip), unzipped. It is written by
   `t1t2.report.export_bundle` in the last section of notebook `04_evaluate` and holds every metric table, figure
   and dataset summary plus each run's training history (no weights, no raw data); or
 * the **project folder** on Drive (`/content/drive/MyDrive/t1t2`) after the full pipeline has run.
