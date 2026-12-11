@@ -4,6 +4,9 @@ To avoid test-time leakage the maps are estimated from the ACS region of the
 single undersampled repetition that is the network input, never from the
 fully sampled data. The ACS is the same for every acceleration factor, so
 one set of maps per repetition serves all R.
+
+Used by ``preprocess`` (notebook 02) and by ``evaluate`` (``sense_magnitude``
+for the zero-filled baseline). Arrays are ``[..., coil, FE, PE]``.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ def to_f16(maps: np.ndarray) -> np.ndarray:
 
 
 def from_f16(arr: np.ndarray) -> np.ndarray:
+    """Inverse of ``to_f16``: float16 [..., 2] -> complex64 [...]."""
     arr = arr.astype(np.float32)
     return (arr[..., 0] + 1j * arr[..., 1]).astype(np.complex64)
 

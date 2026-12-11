@@ -20,6 +20,9 @@ warm-started across outer iterations.
 
 ``lam`` may be a list of values: they are all solved at once in one batch,
 which is how the lambda sweep stays fast on a Colab GPU.
+
+Used by notebook 03 (zero-filled, FISTA-TV), ``t1t2.modl`` (``SenseOp``) and
+``t1t2.experiments``.
 """
 
 from __future__ import annotations
@@ -60,12 +63,15 @@ class SenseOp:
         self.mask = mask.to(device=maps.device, dtype=maps.real.dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """A x: image [..., S, H, W] -> k-space [..., S, C, H, W]."""
         return fft2c(self.maps * x.unsqueeze(-3)) * self.mask
 
     def adjoint(self, y: torch.Tensor) -> torch.Tensor:
+        """A^H y: k-space [..., S, C, H, W] -> image [..., S, H, W]."""
         return (self.maps.conj() * ifft2c(y * self.mask)).sum(-3)
 
     def normal(self, x: torch.Tensor) -> torch.Tensor:
+        """A^H A x."""
         return self.adjoint(self.forward(x))
 
     def lipschitz(self) -> float:
@@ -75,6 +81,7 @@ class SenseOp:
 
 
 def rss(coil_images: torch.Tensor) -> torch.Tensor:
+    """Root-sum-of-squares over the coil axis: [..., C, H, W] -> [..., H, W]."""
     return torch.sqrt((coil_images.abs() ** 2).sum(-3))
 
 
@@ -215,6 +222,7 @@ def fista_tv(y: torch.Tensor, maps: torch.Tensor, mask: torch.Tensor, lam,
 # numpy convenience wrappers (take a case from t1t2.evaluate.undersample)
 # --------------------------------------------------------------------------
 def to_torch(a: np.ndarray, device) -> torch.Tensor:
+    """NumPy array -> tensor on ``device`` (same dtype)."""
     return torch.from_numpy(np.ascontiguousarray(a)).to(device)
 
 

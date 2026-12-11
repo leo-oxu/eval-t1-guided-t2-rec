@@ -8,6 +8,8 @@ Facts this module relies on (M4Raw v1.6, Zenodo record 8056074):
 * only ~195 of the 256 phase-encode lines are acquired; the rest are zero
 * train / val have 3 repetitions of T1 and T2 per subject, test has 6
 * the motion-corrupted subjects are in a separate zip that we never download
+
+Used by notebooks 01 (download, audit) and 02 (raw files -> processed files).
 """
 
 from __future__ import annotations
@@ -137,6 +139,7 @@ def load_rss(path) -> np.ndarray:
 
 
 def load_attrs(path) -> dict:
+    """File attributes of a raw M4Raw file, plus ``kspace_shape``."""
     with h5py.File(path, "r") as f:
         out = {k: (v.item() if hasattr(v, "item") else v) for k, v in f.attrs.items()}
         out["kspace_shape"] = tuple(f["kspace"].shape)

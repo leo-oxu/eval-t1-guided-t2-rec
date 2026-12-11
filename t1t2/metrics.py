@@ -19,6 +19,9 @@ Fixed settings
 * SSIM  = mean of the SSIM map over the mask pixels; the map is computed on
   the full image with a 7x7 uniform window, K1 = 0.01, K2 = 0.03 (the
   fastMRI / scikit-image settings).
+
+Every score in the project goes through ``evaluate.score``, which calls
+``volume_metrics``. Images are 2D ``[H, W]`` (or stacks ``[S, H, W]``).
 """
 
 from __future__ import annotations
@@ -34,16 +37,19 @@ HIGHER_IS_BETTER = {"ssim": True, "psnr": True, "nrmse": False}
 
 
 def data_range(target: np.ndarray, mask: np.ndarray) -> float:
+    """Max of the target inside the mask (the PSNR / SSIM dynamic range of this slice)."""
     return float(target[mask].max())
 
 
 def nrmse(pred: np.ndarray, target: np.ndarray, mask: np.ndarray) -> float:
+    """||pred - target|| / ||target|| over the mask pixels."""
     d = (pred - target)[mask]
     return float(np.linalg.norm(d) / np.linalg.norm(target[mask]))
 
 
 def psnr(pred: np.ndarray, target: np.ndarray, mask: np.ndarray,
          drange: float | None = None) -> float:
+    """PSNR in dB inside the mask: 20 log10(drange / RMSE); inf if identical."""
     drange = data_range(target, mask) if drange is None else drange
     mse = float(np.mean((pred - target)[mask] ** 2))
     return float("inf") if mse == 0 else float(10 * np.log10(drange ** 2 / mse))
@@ -51,6 +57,7 @@ def psnr(pred: np.ndarray, target: np.ndarray, mask: np.ndarray,
 
 def ssim(pred: np.ndarray, target: np.ndarray, mask: np.ndarray,
          drange: float | None = None) -> float:
+    """Mean of the SSIM map (computed on the whole image) over the mask pixels."""
     drange = data_range(target, mask) if drange is None else drange
     _, smap = structural_similarity(
         target.astype(np.float64), pred.astype(np.float64), data_range=drange,

@@ -25,6 +25,9 @@ repetitions are not phase-stable, so they are never averaged as complex data.
 
 Files written before ``t2_sense`` existed get it from ``add_t2_sense`` (run
 over a whole folder with ``t1t2.add_t2_sense``); no other field changes.
+
+Used by notebook 02 (``process_subject``) and, through ``read_subject``, by
+every notebook that loads a subject.
 """
 
 from __future__ import annotations

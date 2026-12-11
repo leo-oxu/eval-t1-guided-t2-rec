@@ -2,7 +2,8 @@
 
 Same convention as fastMRI's ``fft2c`` / ``ifft2c`` and as SigPy, which is
 what the M4Raw ``reconstruction_rss`` images were made with. Notebook 01
-checks this against the stored images.
+checks this against the stored images. Used throughout; ``t1t2.recon`` has the
+same transforms in PyTorch.
 """
 
 from __future__ import annotations

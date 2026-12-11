@@ -1,6 +1,13 @@
 """Add ``t2_sense`` to every processed file in a project folder, in place.
 
-Run once after updating to code version 0.2, in Colab (CPU is enough):
+A one-off migration. **When it is needed:** only for processed files written by
+notebook 02 before code version 0.2, which had no ``t2_sense`` (the references
+were RSS images then). Notebook 02 at the current version writes ``t2_sense``
+itself, so a fresh run of the pipeline never needs this. ``read_subject``,
+``evaluate.check_subject_file`` and ``modl.prepare_data`` point here when a file
+lacks ``t2_sense``.
+
+Run once over the project folder, in Colab (CPU is enough):
 
     from t1t2.add_t2_sense import main
     main("/content/drive/MyDrive/t1t2")
@@ -59,6 +66,9 @@ def rebuild_mini_tar(root: Path) -> Path:
 
 
 def main(root, rebuild_tar: bool = True) -> Counter:
+    """Add ``t2_sense`` under ``root/processed`` and ``root/t1t2_mini/processed``, then
+    rebuild ``root/t1t2_mini.tar`` (if ``rebuild_tar`` and nothing failed). Returns the
+    counts of 'added' / 'updated' / 'unchanged' / 'failed' files."""
     root = Path(root)
     if not (root / "processed").is_dir():
         raise FileNotFoundError(f"no processed/ under {root}")

@@ -21,6 +21,9 @@ reaches the model exactly as the normal one does. Only the T1 input changes:
 the T2 input, the reference and the head mask are those of the normal case.
 The T2-only model never sees T1, so its score on the same slices is the fixed
 baseline every T1 setting is compared with (gain = T1 model - T2-only).
+
+The report figures and the report bundle are made from these results by
+``t1t2.report`` and the scripts in ``report/``.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ ALIGNED = "acs"
 R_VALUES = (4, 8, 12)                # the final runs; enters the cache fingerprint (run_split)
 PAIR_SEED = 1234                     # wrong-subject pairing (E4), the same on val and test
 SHIFTS_PX = (0, 0.5, 1, 2, 3, 4)
-NEG_SHIFTS_PX = (-0.5, -1, -2)       # added later; run after the settings above, so cached rows stay valid
+NEG_SHIFTS_PX = (-0.5, -1, -2)       # appended after the settings above, so caches made before them stay valid
 ROTATIONS_DEG = (1, 2, 4)
 NEIGHBOURS = (1, -1)                 # T1 of slice s+1, s-1
 METHODS = ("zero_filled", "fista_tv", "modl_t2", "modl_t1", "full_single_rep")
@@ -127,6 +130,8 @@ class Variant:
 
 
 def variants() -> list[Variant]:
+    """Every T1 setting given to the T1 model, in a fixed order. New settings are
+    only ever appended (the order and values enter the evaluation cache)."""
     v = [Variant("E1", "aligned_avg")]
     v += [Variant("E3", f"shift_{ax}", float(s)) for ax in ("fe", "pe") for s in SHIFTS_PX]
     v += [Variant("E3", "rotate", float(d)) for d in ROTATIONS_DEG]
@@ -175,6 +180,7 @@ def guide_for(v: Variant, sub: dict, donor: dict | None = None):
 # --------------------------------------------------------------------------
 @dataclass
 class Model:
+    """A frozen run: the network, its saved ``modl.Cfg`` and a summary (``info``)."""
     net: modl.UnrolledNet
     cfg: modl.Cfg
     info: dict
@@ -213,6 +219,7 @@ def load_models(run_root, device, R_values=R_VALUES, seed: int = 0) -> dict:
 
 
 def models_table(models: dict) -> pd.DataFrame:
+    """One row per loaded run: name, method, R, best epoch, learned lambda, parameters."""
     return pd.DataFrame([m.info for m in models.values()]).drop(columns=["file_bytes", "file_mtime"])
 
 
@@ -401,6 +408,7 @@ def read_cache(cache_dir) -> pd.DataFrame:
 
 
 def read_rows(path) -> pd.DataFrame:
+    """One cached subject's per-slice rows (scan IDs kept as strings)."""
     return pd.read_csv(path, dtype={"scan_id": str, "t1_from": str})
 
 
@@ -443,6 +451,7 @@ def classical_rows(metrics_dir, split: str, subjects, refs=("target",), R_values
 
 
 def fista_instructions(split: str) -> str:
+    """What to run in notebook 03 when FISTA-TV rows for ``split`` are missing."""
     splits = '["val"]' if split == "val" else '["val", "test"]'
     return f"""How to produce the missing FISTA-TV rows (no retuning):
   1. Open notebooks/03_classical_baselines.ipynb fresh from GitHub, on a GPU runtime (T4).
@@ -797,11 +806,11 @@ def save_poster_panels(exm: dict, out_dir, pick: dict | None = None, zoom: int =
         panels[f"err_{k}"] = (np.abs(im[k] - tgt) * hm, "magma", 0.0, emax)
     panels["err_diff"] = (sc["diff"], "RdBu", -dmax, dmax)
 
-    def rgb(a, cmap, lo, hi):
+    def rgb(a, cmap, lo, hi):            # array -> uint8 RGB on a fixed display range
         x = np.clip((np.asarray(a, dtype=np.float64) - lo) / (hi - lo), 0, 1)
         return (colormaps[cmap](x)[..., :3] * 255).round().astype(np.uint8)
 
-    def write(name, img):
+    def write(name, img):                # one PNG, each pixel repeated ``scale`` times
         if scale > 1:
             img = np.repeat(np.repeat(img, scale, axis=0), scale, axis=1)
         plt.imsave(out_dir / f"{name}.png", img)
