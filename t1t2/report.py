@@ -1,6 +1,6 @@
-"""Report helpers: qualitative cases for the report figures and the report bundle.
+"""Report helpers: the images behind the report's qualitative figures, and the report bundle.
 
-Two steps run after notebook ``04_evaluate`` (final run, ``RUN_TEST = True``):
+Used by the last two sections of notebook ``04_evaluate`` (final run, ``RUN_TEST = True``):
 
 * :func:`qualitative_cases` re-runs the frozen models on two fixed test slices and
   saves the images behind report Figs. 2, 4, 6 and 7 to
@@ -9,16 +9,18 @@ Two steps run after notebook ``04_evaluate`` (final run, ``RUN_TEST = True``):
   ``"median"`` is figure (a)'s slice (``experiments.pick_example_slice``) and
   ``"worst"`` is the subject with the lowest SSIM gain at ``R_ex``.
 * :func:`export_bundle` copies every metric table, figure and dataset summary, and
-  the training history of every run, into one zip. The scripts in ``report/``
-  (figures, tables, in-text numbers) read either this zip (unzipped) or the
-  project folder itself.
+  the training history of every run, into one zip (``report_bundle.zip``). The
+  scripts in ``report/`` (figures, tables, in-text numbers) read either this zip
+  (unzipped) or the project folder itself.
 
-Nothing here trains or tunes anything.
+Images are 2D slices ``[FE, PE]`` = ``[256, 256]`` in the normalised units of
+``evaluate.undersample``. Nothing here trains or tunes anything.
 """
 from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -35,7 +37,9 @@ PERTURB = [ex.Variant("E1", "aligned_avg"), ex.Variant("E3", "shift_pe", 1.0), e
 
 
 def _save_case(out_dir: Path, name: str, imgs: dict, target, hm, extra: dict, meta: dict) -> dict:
-    """Write ``<name>.npz`` (images) and ``<name>.json`` (metadata + per-image metrics)."""
+    """Write ``<name>.npz`` (target, head mask, ``imgs`` and ``extra``, all [H, W]) and
+    ``<name>.json`` (``meta`` plus SSIM / PSNR / NRMSE of each image in ``imgs``).
+    Returns the metrics."""
     mets = {k: slice_metrics(v, target, hm) for k, v in imgs.items()}
     np.savez_compressed(out_dir / f"{name}.npz", target=target, head_mask=hm,
                         **{k: np.asarray(v, np.float32) for k, v in {**imgs, **extra}.items()})
@@ -50,8 +54,15 @@ def qualitative_cases(eval_paths, models: dict, lam03: dict, slices: pd.DataFram
     ``models``, ``lam03``, ``slices``, ``gains`` and ``pick`` are the objects that
     notebook ``04_evaluate`` already holds (``ex.load_models``, the FISTA-TV
     settings from notebook 03, ``ex.run_split``, ``ex.gains`` and
-    ``ex.pick_example_slice``). Each normal-T1 image is checked against the cached
-    evaluation: the two SSIM values printed must be identical.
+    ``ex.pick_example_slice``). Writes to ``out_dir``:
+
+    * ``methods_median_R<R>`` for every R in ``R_values`` and ``methods_worst_R<R_ex>``:
+      reference, zero-filled, FISTA-TV, MoDL T2-only, MoDL + T1 and the T1 guide;
+    * ``perturb_median_R<R>`` and ``perturb_worst_R<R_ex>``: MoDL T2-only and MoDL + T1
+      given each T1 setting of ``PERTURB`` (outputs ``t1_<setting>``, guides ``guide_<setting>``).
+
+    Each normal-T1 image is checked against the cached evaluation: the two SSIM
+    values printed on each ``check`` line must be identical. Returns ``out_dir``.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -60,6 +71,7 @@ def qualitative_cases(eval_paths, models: dict, lam03: dict, slices: pd.DataFram
     path_of = {Path(p).stem: p for p in eval_paths}
 
     def methods(tag, scan_id, sl, R):
+        """Every method on one slice (via ``experiments.example_images``)."""
         key = f"{ex.MASK_KIND}_R{R:g}"
         if key not in lam03["lam"]:
             print(f"no FISTA-TV lambda for {key}: skipping methods_{tag}_R{R:g}")
@@ -72,6 +84,7 @@ def qualitative_cases(eval_paths, models: dict, lam03: dict, slices: pd.DataFram
         print(f"methods_{tag}_R{R:g}", {k: round(v["ssim"], 4) for k, v in mets.items()})
 
     def perturbed(tag, scan_id, sl, R):
+        """MoDL + T1 on one slice with each guide of ``PERTURB``, built as in ``eval_subject``."""
         sub = evaluate.load_subject(path_of[scan_id], rep=ex.INPUT_REP, aligned=ex.ALIGNED, n_ref=evaluate.N_REF)
         donor = dict(scan_id=donor_of[scan_id], t1=ex.load_t1(path_of[donor_of[scan_id]]))
         case = evaluate.undersample(sub, R, ex.MASK_KIND)
@@ -112,18 +125,24 @@ def qualitative_cases(eval_paths, models: dict, lam03: dict, slices: pd.DataFram
 def export_bundle(root, out_zip=None, max_mb: float = 40) -> Path:
     """Copy the results the report needs into one zip (reads only; recomputes nothing).
 
-    Contents: ``metrics/*.csv|json`` (+ each evaluation cache's ``fingerprint.json``),
-    ``figures/`` (files, poster panels, report_qual folders), ``meta/`` dataset
-    summaries, and ``runs/<run>_history.csv`` + ``runs/runs_summary.csv`` (training
-    curve, best epoch, learned lambda and parameter count of every run; no weights).
+    ``root`` is the project folder (``paths.drive``); the zip goes to ``out_zip``
+    (default ``<root>/report_bundle.zip``). Contents:
+
+    * ``metrics/*.csv|json`` smaller than ``max_mb`` (+ each evaluation cache's
+      ``fingerprint.json`` as ``metrics/eval_cache_<split>_fingerprint.json``);
+    * ``figures/``: every file, plus the ``poster_panels_*`` and ``report_qual_*`` folders;
+    * ``meta/``: ``audit_summary.json``, ``alignment.csv``, ``preprocess_log.csv``, ``splits.csv``;
+    * ``runs/<run>_history.csv`` + ``runs/runs_summary.csv``: training curve, best epoch,
+      learned lambda and parameter count of every run with a ``last.pt`` (no weights).
+
+    Returns the path of the zip.
     """
     import torch
 
     root = Path(root)
     out_zip = Path(out_zip) if out_zip else root / "report_bundle.zip"
-    tmp = Path("/tmp/report_bundle") if Path("/tmp").exists() else root / "_report_bundle_tmp"
-    if tmp.exists():
-        shutil.rmtree(tmp)
+    staging = tempfile.TemporaryDirectory(prefix="report_bundle_")
+    tmp = Path(staging.name)
     for sub in ("metrics", "figures", "runs", "meta"):
         (tmp / sub).mkdir(parents=True)
 
@@ -165,6 +184,6 @@ def export_bundle(root, out_zip=None, max_mb: float = 40) -> Path:
     pd.DataFrame(rows).to_csv(tmp / "runs" / "runs_summary.csv", index=False)
 
     z = shutil.make_archive(str(out_zip.with_suffix("")), "zip", tmp)
-    shutil.rmtree(tmp)
+    staging.cleanup()
     print(f"{z} ({Path(z).stat().st_size / 1e6:.1f} MB)")
     return Path(z)
