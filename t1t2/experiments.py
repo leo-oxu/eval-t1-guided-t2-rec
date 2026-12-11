@@ -1,7 +1,7 @@
 """Evaluation of the frozen models (notebook ``04_evaluate``). No training here.
 
 * E1 main table: zero-filled, FISTA-TV (rows from notebook 03), MoDL T2-only,
-  MoDL + T1 and the noise reference ``full_single_rep``, at R = 4 and 8.
+  MoDL + T1 and the noise reference ``full_single_rep``, at R = 4, 8 and 12.
 * E2 paired comparison: MoDL + T1 minus MoDL T2-only, per subject.
 * E3 misaligned T1: shifted along FE or PE, rotated, or taken from the adjacent slice.
 * E4 wrong or missing T1: blank, or another subject's.
@@ -44,7 +44,7 @@ from .metrics import HIGHER_IS_BETTER, METRICS, slice_metrics
 INPUT_REP = 0
 MASK_KIND = "equi"
 ALIGNED = "acs"
-R_VALUES = (4, 8)
+R_VALUES = (4, 8, 12)                # the final runs; enters the cache fingerprint (run_split)
 PAIR_SEED = 1234                     # wrong-subject pairing (E4), the same on val and test
 SHIFTS_PX = (0, 0.5, 1, 2, 3, 4)
 NEG_SHIFTS_PX = (-0.5, -1, -2)       # added later; run after the settings above, so cached rows stay valid
@@ -61,7 +61,7 @@ SETTING_LABELS = {"aligned_avg": "normal: ACS-aligned, averaged T1",
                   "single_rep": "trained on averaged T1, tested with single-rep T1"}
 SLICE_COLUMNS = (modl.CSV_COLUMNS[:7] + ["experiment", "setting", "size", "t1_from"]
                  + modl.CSV_COLUMNS[7:])
-COLORS = {4: "#2a78d6", 8: "#eb6834", 6: "#1baf7a", 10: "#6250d6"}   # one fixed colour per R
+COLORS = {4: "#2a78d6", 8: "#eb6834", 12: "#1baf7a", 6: "#6250d6", 10: "#8a8a8a"}   # one fixed colour per R
 FLAG_COLOR = "#c8265e"               # subjects whose T1 gain is <= 0
 EXAMPLE_SLICES = (6, 12)             # figure (a) picks its slice among these (inclusive, 0-based)
 N_BOOT, BOOT_SEED = 2000, 1234       # bootstrap 95% CI of a mean over subjects

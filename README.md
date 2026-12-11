@@ -61,7 +61,7 @@ Scoring a model on one subject:
 from t1t2 import evaluate
 
 sub = evaluate.load_subject(path, rep=0)                  # read once
-for R in (4, 6, 8, 10):
+for R in (4, 8, 12):
     case = evaluate.undersample(sub, R, kind="equi")      # case["kspace"], ["maps"], ["mask"], ["t1"], ["zf"], ...
     pred = model(case)                                    # [S, 256, 256] magnitude, in the same normalised units
     rows += evaluate.score(pred, case, method="modl_t1")  # one dict per slice

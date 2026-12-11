@@ -130,7 +130,7 @@ d["head_mask"]    # [n, 256, 256] bool
 d["pe_acquired"]  # [256] bool
 d["shift"]        # [2] the shift that was applied
 
-mask = masks.equispaced_mask(d["pe_acquired"], R=6)             # [256] bool
+mask = masks.equispaced_mask(d["pe_acquired"], R=8)             # [256] bool
 kspace_us = d["kspace"] * mask                                  # undersampled input
 others = [r for r in range(d["t2_sense"].shape[0]) if r != rep]
 target = d["t2_sense"][others[:2]].mean(axis=0)                 # [n, 256, 256]; or use t1t2.evaluate
@@ -142,16 +142,17 @@ Masks are 1D along phase encoding (the last axis) and are built by `t1t2/masks.p
 
 **R is the true net acceleration** (the fastMRI convention): a mask samples `round(195 / R)` lines in total, of which 12 are the fully sampled centre (ACS, lines 122–133) and the rest are outer lines. Lines that were never acquired are never sampled.
 
+The report uses R = 4, 8 and 12 (`masks.R_VALUES`); any R that leaves at least one outer line works.
+
 | R | Total lines | ACS | Outer | Realised net R |
 | --- | --- | --- | --- | --- |
 | 4 | 49 | 12 | 37 | 3.98 |
-| 6 | 32 | 12 | 20 | 6.09 |
 | 8 | 24 | 12 | 12 | 8.12 |
-| 10 | 20 | 12 | 8 | 9.75 |
+| 12 | 16 | 12 | 4 | 12.19 |
 
 ```python
-masks.equispaced_mask(pe_acquired, R=6)            # main mask type: deterministic, same every call
-masks.random_mask(pe_acquired, R=6, seed=0)        # second mask type: same line count, random outer lines
+masks.equispaced_mask(pe_acquired, R=8)            # main mask type: deterministic, same every call
+masks.random_mask(pe_acquired, R=8, seed=0)        # second mask type: same line count, random outer lines
 masks.acs_mask(256)                                # the 12 centre lines
 ```
 
