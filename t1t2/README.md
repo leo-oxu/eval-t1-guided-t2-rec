@@ -1,19 +1,16 @@
 # Data guide for model training
 
-How to get the preprocessed M4Raw data and what is inside each file. Written for whoever builds the dataloader and trains the models (Weeks 3–4).
+How to get the preprocessed M4Raw data and what is inside each file, for anyone who wants to use it in their own code (for example to train another model). The project's own notebooks already do all of this through `t1t2.modl` and `t1t2.evaluate`.
 
-The files are produced by `notebooks/02_preprocess.ipynb`. Nothing here needs the raw M4Raw download.
+The files are produced by `notebooks/02_preprocess.ipynb`. Once they exist, nothing here needs the raw M4Raw download.
 
 ## 1. Getting the data
 
-### Full data: mount the shared Drive folder
+### Full data: your project folder on Drive
 
-Leo owns the shared `t1t2/` folder on Google Drive. To use it from your own account:
+The processed files are not distributed with this repository. Make them by running notebooks 01 and 02 (see the [root README](../README.md#c-full-pipeline-from-raw-data-gpu)). They write to `DRIVE_ROOT`, by default `/content/drive/MyDrive/t1t2`, and that folder is the `DATA_ROOT` below.
 
-1. Open the share link, then **Organise → Add shortcut → My Drive**. Keep the name `t1t2`.
-2. In Colab, mount Drive. The folder appears at `/content/drive/MyDrive/t1t2`.
-
-Reading through a shortcut uses none of your own Drive storage. Only files you create inside the folder (for example checkpoints under `runs/`) count against your quota.
+If your copy lives somewhere else, set `SHARED` in the cell below (and `DRIVE_ROOT` in the notebooks) to that folder. If someone shares their project folder with you, add it to your Drive with **Organise → Add shortcut → My Drive** and use the shortcut's path: reading through a shortcut uses none of your own storage, and only files you create inside it count against your quota.
 
 ### Mini copy: for testing a pipeline
 
@@ -29,7 +26,7 @@ USE_MINI = True                             # False = full data
 import os, shutil, tarfile
 from google.colab import drive
 drive.mount("/content/drive")
-SHARED = "/content/drive/MyDrive/t1t2"      # the shared project folder (your shortcut to it)
+SHARED = "/content/drive/MyDrive/t1t2"      # your project folder (DRIVE_ROOT of notebooks 01-02), or a shortcut to one
 
 if USE_MINI:
     if not os.path.isdir("/content/t1t2_mini"):
@@ -89,7 +86,7 @@ Sizes: `S` = 18 slices, `C` = 4 coils, `P` = T2 repetitions (**3 in train and va
 
 File attributes: `scan_id`, `split`, `n_acs` (12), `t1_reps` (3), `code_version`, `espirit`, and `t2_sense_code_version` on files that got `t2_sense` added afterwards.
 
-**Files made before version 0.2 have no `t2_sense`.** Add it once, in place, to every file (and the mini copy, whose tar is rebuilt), from Colab after the setup cell:
+**Files made before version 0.2 have no `t2_sense`.** A fresh run of notebook 02 writes it; only older files need this one-off migration, which adds it in place to every file (and the mini copy, whose tar is rebuilt). From Colab after the setup cell:
 
 ```python
 from t1t2.add_t2_sense import main
@@ -102,7 +99,7 @@ Things to know:
 
 - **Conventions.** Centred, orthonormal FFT (`t1t2.fft.fft2c` / `ifft2c`, identical to fastMRI). The k-space centre is phase-encode line 128. Coil maps satisfy Σ|S|² = 1 in every pixel, so a coil-combined (SENSE) magnitude has the same scale as an RSS image where the signal is strong; where it is weak RSS is brighter, because noise adds to it (about 23% in the darkest third of the head on validation). That is why references use `t2_sense`.
 - **Normalisation: none is applied.** Everything is stored in the scanner's original units; RSS image values reach roughly 100 and vary between subjects. Normalise in the dataloader. To avoid leakage, compute the scale from the undersampled input only, for example the 99th percentile of the zero-filled RSS image of each slice, and divide both the k-space and the target by it. Normalise T1 by its own 99th percentile.
-- **Targets are magnitude means of SENSE images.** The repetitions are not phase-stable (median phase difference ≈ 90° on validation), so they are never averaged as complex data. Agreed rule: input = repetition `k`, target = mean of `t2_sense` over 2 other repetitions (the first ones), rotating `k` for 3× training data. Use `t1t2.evaluate`, which builds it.
+- **Targets are magnitude means of SENSE images.** The repetitions are not phase-stable (median phase difference ≈ 90° on validation), so they are never averaged as complex data. Rule used throughout: input = repetition `k`, target = mean of `t2_sense` over 2 other repetitions (the first ones), rotating `k` for 3× training data. Use `t1t2.evaluate`, which builds it.
 - **Test subjects have 6 repetitions.** The main test target uses 2 of the other 5, like train and val; `target_all` (all 5) is reported as a secondary reference.
 - **T1 must be shifted before use.** Apply `t1t2.align.apply_shift(t1, shift)`, or let `read_subject` do it.
 
