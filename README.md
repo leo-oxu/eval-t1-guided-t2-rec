@@ -1,6 +1,7 @@
 # When does T1 help? T1-guided reconstruction of undersampled low-field T2 MRI
 
 Code for our CSC2529 (Computational Imaging) project. Report: [`report/paper/main.pdf`](report/paper/main.pdf).
+Poster: [`report/poster.pdf`](report/poster.pdf) (made before the R = 12 runs, so it shows R = 4 and 8 only).
 
 Low-field MRI is affordable but noisy, so T2-weighted scans are averaged over several repetitions and take long.
 A fully sampled T1 scan of the same head is usually acquired in the same session and could guide a faster,
@@ -78,6 +79,7 @@ eval-t1-guided-t2-rec/
     ├── make_figures.py             Figs. 2-7 (PDF + PNG) from the result files
     ├── report_numbers.py           every number quoted in the text, tagged with its section
     ├── numbers.txt                 report_numbers.py's output for our final results
+    ├── poster.pdf                  course poster (v5; R = 4 and 8, made before the R = 12 runs)
     └── paper/                      LaTeX source (CVPR template), tab/, fig/ and the compiled main.pdf
 ```
 

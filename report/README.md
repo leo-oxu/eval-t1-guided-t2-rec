@@ -44,6 +44,12 @@ Which notebook writes each of those inputs is listed in the [root README](../REA
 **Fonts.** The figure scripts ask matplotlib for "Liberation Serif" or "TeX Gyre Termes" (Times-like, as in the
 paper) and fall back to DejaVu Serif if neither is installed. Only the look changes, not the content.
 
+## Poster
+
+`poster.pdf` is the course poster (version 5). It was made before the R = 12 models were trained, so it shows
+R = 4 and 8 only; its numbers for those R match Table 1 and Table 2 of the report. It was assembled by hand in
+PowerPoint (not by a script); the example images come from notebook 04's `figures/poster_panels_test/`.
+
 ## Rebuilding the PDF
 
 `paper/` is the LaTeX source in the CVPR template: `main.tex` (text and the TikZ Fig. 1), `preamble.tex`,
