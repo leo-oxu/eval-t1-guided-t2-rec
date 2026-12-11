@@ -10,6 +10,9 @@ on edge maps, which both contrasts share.
 
 All shifts are ``(d_FE, d_PE)`` in pixels: what to apply to the moving image
 (T1) so that it lines up with the reference (T2).
+
+Used by notebook 01 (shift audit), ``preprocess`` (notebook 02: the stored
+``shift_full`` / ``shift_acs``) and every loader (``apply_shift``).
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from .fft import fft2c, ifft2c
 
 
 def edge_map(img: np.ndarray, sigma: float = 1.0) -> np.ndarray:
+    """Gaussian gradient magnitude of a 2D image, scaled to max 1 (shared by both contrasts)."""
     e = ndimage.gaussian_gradient_magnitude(img.astype(np.float32), sigma)
     return e / (e.max() + 1e-12)
 

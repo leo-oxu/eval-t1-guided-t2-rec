@@ -1,5 +1,22 @@
-# Colab already ships numpy, scipy, pandas, matplotlib, h5py, scikit-image,
-# torch and cupy. Only the extras are listed here.
-sigpy>=0.1.26
-h5py
-scikit-image
+# Python >= 3.10.
+#
+# Google Colab already ships every package below except sigpy. The setup cell
+# of each notebook runs `pip install -r requirements.txt`; the lower bounds are
+# below Colab's versions, so that only adds sigpy and replaces nothing.
+#
+# Locally: `pip install -r requirements.txt`. pip picks the default PyTorch
+# build (CPU on macOS; CUDA on Linux). For a specific CUDA or CPU-only build,
+# install torch first as described on https://pytorch.org, then run this.
+# GPU coil-map estimation in notebook 02 also uses CuPy (preinstalled on Colab);
+# without it notebook 02 runs ESPIRiT on the CPU automatically (much slower).
+
+numpy>=1.24          # Colab: preinstalled
+scipy>=1.10          # Colab: preinstalled
+pandas>=2.0          # Colab: preinstalled
+matplotlib>=3.7      # Colab: preinstalled
+h5py>=3.8            # Colab: preinstalled
+scikit-image>=0.21   # Colab: preinstalled
+torch>=2.0           # Colab: preinstalled (CUDA build)
+tqdm>=4.60           # Colab: preinstalled
+pytest>=7.0          # Colab: preinstalled; only for the tests
+sigpy>=0.1.26        # NOT on Colab: installed by the setup cell (ESPIRiT, Shepp-Logan test phantom)

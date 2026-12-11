@@ -1,0 +1,37 @@
+[3.1] min phase coherence between repetitions = 0.29
+[3.2] T1->T2 shift over 183 subjects: FE 1.73 +- 1.03 px, PE -0.08 +- 0.78 px
+[3.3] FISTA-TV mu per R = {'equi_R4': 0.03, 'equi_R8': 0.01, 'equi_R12': 0.01}, tuned on 10 validation subjects (ssim); SSIM change when doubling iterations: max |.| = 8.9e-05
+[3.2/4.2] t1_assisted_R12_s0: parameters 467,843, learned lambda 0.108, best epoch 11/12, training 3.4 h
+[3.2/4.2] t1_assisted_R4_s0: parameters 467,843, learned lambda 0.102, best epoch 11/12, training 4.2 h
+[3.2/4.2] t1_assisted_R8_s0: parameters 467,843, learned lambda 0.098, best epoch 11/12, training 3.7 h
+[3.2/4.2] t2_only_R12_s0: parameters 467,555, learned lambda 0.075, best epoch 12/12, training 3.9 h
+[3.2/4.2] t2_only_R4_s0: parameters 467,555, learned lambda 0.103, best epoch 11/12, training 3.2 h
+[3.2/4.2] t2_only_R8_s0: parameters 467,555, learned lambda 0.082, best epoch 11/12, training 4.3 h
+[4.1] zero_filled: 1.3 ms/slice (mean over R)
+[4.1] fista_tv: 246.5 ms/slice (mean over R)
+[4.1] modl_t2: 48.0 ms/slice (mean over R)
+[4.1] modl_t1: 47.6 ms/slice (mean over R)
+[4.1] R=4, 5-rep reference: MoDL T2-only SSIM 0.750 vs fully sampled 1 rep 0.703
+[4.2] R=4: dSSIM +0.0061 +- 0.014 (18/25 improve, p=0.052); dPSNR +0.03 dB (p=0.47)
+[4.2] R=8: dSSIM +0.0469 +- 0.039 (22/25 improve, p=2.2e-05); dPSNR +0.53 dB (p=0.0012)
+[4.2] R=12: dSSIM +0.1116 +- 0.058 (23/25 improve, p=4.2e-07); dPSNR +1.33 dB (p=4.2e-06)
+[4.2] R=12 gap to fully sampled single rep closed by T1: 53.6%
+[4.3] R=8: aligned +0.0469; shift_pe-2px -0.028, shift_pe-1px +0.031, shift_pe+1px +0.001, shift_pe+2px -0.072, shift_fe-2px -0.038, shift_fe-1px +0.010, shift_fe+1px +0.045, shift_fe+2px +0.008
+[4.3] R=8: mean SSIM loss over +-1,+-2 px: PE 0.0636, FE 0.0406, ratio PE/FE 1.56
+[4.3] R=8: FE +0.5 px gain +0.0516; rotation 1 deg keeps 69%; adjacent slice (+1) -0.100
+[4.3] R=12: aligned +0.1116; shift_pe-2px -0.013, shift_pe-1px +0.084, shift_pe+1px +0.039, shift_pe+2px -0.063, shift_fe-2px -0.008, shift_fe-1px +0.061, shift_fe+1px +0.106, shift_fe+2px +0.051
+[4.3] R=12: mean SSIM loss over +-1,+-2 px: PE 0.0997, FE 0.0592, ratio PE/FE 1.68
+[4.3] R=12: FE +0.5 px gain +0.1168; rotation 1 deg keeps 81%; adjacent slice (+1) -0.095
+[4.3] rotation 4 deg: R=4 -0.027, R=8 -0.063, R=12 -0.044
+[4.3] validation: ACS-minus-full FE shift -0.30 +- 0.12 px (n=30)
+[4.3] FE +0.5 px bias cost at R=8: 0.0047 SSIM (10% of the gain)
+[4.4] blank: R=4 -0.159 (0/25 improve), R=8 -0.282 (0/25 improve), R=12 -0.256 (0/25 improve)
+[4.4] other_subject: R=4 -0.058 (0/25 improve), R=8 -0.175 (0/25 improve), R=12 -0.190 (0/25 improve)
+[4.4] single-rep T1 R=4: -0.0046 vs aligned +0.0061 -> -75.7% of the gain
+[4.4] single-rep T1 R=8: +0.0225 vs aligned +0.0469 -> 47.9% of the gain
+[4.4] single-rep T1 R=12: +0.0788 vs aligned +0.1116 -> 70.7% of the gain
+[4.5] validation (n=30): 4 with gain <= 0 at R=8; Spearman(gain, spread) rho=-0.73 p=4e-06; Spearman(gain, shift size) rho=-0.45; max gain with spread > 1 px = -0.020
+[4.5] test (n=25): 3 with gain <= 0 at R=8; Spearman(gain, spread) rho=-0.68 p=0.0002; Spearman(gain, shift size) rho=-0.56; max gain with spread > 1 px = +0.014
+[4.5] worst test subject 2022101102: spread 5.28 px, gain -0.047, ACS-minus-full FE shift -0.72 px
+[Fig. 2] example slice: 2022120406 slice 7, gain +0.056 (rule: slice rule: among slices 6-12 of all 25 test subjects, the slice whose R = 8 SSIM gain (T1 - T2-only) is closest to their median (+0.0562))
+[Fig. 7] worst-subject slice SSIM: T2-only 0.672, +T1 0.620

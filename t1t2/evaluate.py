@@ -9,7 +9,10 @@ the same case and scored the same way, so the numbers are comparable:
     pred = my_method(case)                      # [S, 256, 256] magnitude, normalised units
     rows = score(pred, case, method="my_method")
 
-Rules built in (see the project plan and ``t1t2/README.md``):
+Used by notebook 03 directly, by the MoDL notebooks through ``t1t2.modl`` and by
+notebook 04 through ``t1t2.experiments``. Arrays are ``[slice, coil, FE, PE]``.
+
+Rules built in (see ``t1t2/README.md`` and Sec. 3 of the report):
 
 * input  = one T2 repetition ``rep``, undersampled by ``mask``
 * images = SENSE-combined magnitudes |sum_c conj(S_c) ifft2c(k_c)| of each

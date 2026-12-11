@@ -41,7 +41,7 @@ def root(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
-    """Untrained tiny T2-only and T1 models at R = 4 and 8, saved like train() does."""
+    """Untrained tiny T2-only and T1 models at every R of ex.R_VALUES, saved like train() does."""
     d = tmp_path_factory.mktemp("runs")
     torch.manual_seed(0)
     for R in ex.R_VALUES:
@@ -202,12 +202,12 @@ def test_example_slice_rule_is_deterministic():
 # --------------------------------------------------------------------------
 def classical_csv(root, metrics, drop=None):
     """notebook-03-like classical_val.csv + classical_lambda.json for the val subjects."""
-    lam = {f"{k}_R{R}": 0.01 for k in ("equi", "rand") for R in (4, 6, 8, 10)}
+    lam = {f"{k}_R{R}": 0.01 for k in ("equi", "rand") for R in ex.R_VALUES}
     (metrics / "classical_lambda.json").write_text(json.dumps(dict(lam=lam, fista=dict(n_iter=3, n_inner=2))))
     rows = []
     for scan_id in VAL:
         sub = evaluate.load_subject(root / "processed" / "val" / f"{scan_id}.h5", rep=0)
-        for R in (4, 6, 8, 10):
+        for R in ex.R_VALUES:
             case = evaluate.undersample(sub, R)
             rows += evaluate.score(case["zf"], case, method="zero_filled", lam=0.0, sec_per_slice=1e-3,
                                    n_iter=0, n_inner=0)
@@ -320,31 +320,36 @@ def test_pipeline(root, runs, tmp_path, capsys):
 
 def test_new_settings_are_added_to_an_old_cache(root, runs, tmp_path, monkeypatch, capsys):
     """A cache written before the negative shifts existed (and by another code
-    version) is kept: only the new settings run, every old row stays as it was."""
-    models = ex.load_models(runs, "cpu")
+    version) is kept: only the new settings run, every old row stays as it was.
+    One R is enough here (the caching does not depend on R) and keeps the test fast."""
+    Rs = (4,)
+    models = ex.load_models(runs, "cpu", Rs)
     paths = modl.subject_paths(root, "val")
     cache = tmp_path / "cache"
     with monkeypatch.context() as m:
         m.setattr(ex, "NEG_SHIFTS_PX", ())
-        old = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="old", split="val"))
+        old = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="old", split="val"),
+                           R_values=Rs)
     negshift = lambda df: df.setting.str.startswith("shift") & (df["size"] < 0)
     assert not negshift(old).any()
     calls = []
     real = ex._predict
     monkeypatch.setattr(ex, "_predict", lambda m_, case, *a: calls.append(m_.cfg.use_t1) or real(m_, case, *a))
     capsys.readouterr()
-    new = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="new", split="val"))
+    new = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="new", split="val"),
+                       R_values=Rs)
     assert "3 cached subjects lack 6 new T1 setting(s): computing only those" in capsys.readouterr().out
     n_new = 2 * len(ex.NEG_SHIFTS_PX)
-    warm = 2 * len(ex.R_VALUES)
-    assert len(calls) == warm + len(VAL) * len(ex.R_VALUES) * n_new and all(calls[warm:])   # T1 model only
+    warm = 2 * len(Rs)
+    assert len(calls) == warm + len(VAL) * len(Rs) * n_new and all(calls[warm:])   # T1 model only
     pd.testing.assert_frame_equal(new[~negshift(new)].reset_index(drop=True), old, check_dtype=False)  # untouched
     neg = new[negshift(new)]
     assert set(neg.setting) == {"shift_fe", "shift_pe"} and set(neg["size"]) == {-0.5, -1.0, -2.0}
-    assert len(neg) == len(VAL) * len(ex.R_VALUES) * n_new * 3
+    assert len(neg) == len(VAL) * len(Rs) * n_new * 3
     # and a third run computes nothing
     calls.clear()
-    third = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="new", split="val"))
+    third = ex.run_split(paths, models, "cpu", cache_dir=cache, fingerprint=dict(commit="new", split="val"),
+                         R_values=Rs)
     assert not calls
     pd.testing.assert_frame_equal(third, new, check_dtype=False)
     g = ex.gains(new)

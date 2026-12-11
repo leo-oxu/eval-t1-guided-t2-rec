@@ -1,4 +1,9 @@
-"""Read-only diagnostics that are not part of the evaluation protocol."""
+"""Read-only diagnostics that are not part of the evaluation protocol.
+
+Used by notebook 03 (``fista_convergence``: is FISTA-TV converged at every R?)
+and notebook 03b (``scale_check``, ``phase_check``: why references are
+magnitude means of SENSE images). Nothing here writes files.
+"""
 
 from __future__ import annotations
 
@@ -113,7 +118,7 @@ def fista_convergence(case: dict, lam: float, n_iter: int, n_inner: int, sl=slic
     op = recon.SenseOp(maps, mask)
     obj, mags = [], {}
 
-    def track(k, x):
+    def track(k, x):                     # FISTA callback: objective every step, |x| at n and 2n
         obj.append(float(recon.objective(op, x, y, lam)))
         if k + 1 in (n_iter, 2 * n_iter):
             mags[k + 1] = x.abs().cpu().numpy()

@@ -1,7 +1,7 @@
 """Evaluation of the frozen models (notebook ``04_evaluate``). No training here.
 
 * E1 main table: zero-filled, FISTA-TV (rows from notebook 03), MoDL T2-only,
-  MoDL + T1 and the noise reference ``full_single_rep``, at R = 4 and 8.
+  MoDL + T1 and the noise reference ``full_single_rep``, at R = 4, 8 and 12.
 * E2 paired comparison: MoDL + T1 minus MoDL T2-only, per subject.
 * E3 misaligned T1: shifted along FE or PE, rotated, or taken from the adjacent slice.
 * E4 wrong or missing T1: blank, or another subject's.
@@ -21,6 +21,9 @@ reaches the model exactly as the normal one does. Only the T1 input changes:
 the T2 input, the reference and the head mask are those of the normal case.
 The T2-only model never sees T1, so its score on the same slices is the fixed
 baseline every T1 setting is compared with (gain = T1 model - T2-only).
+
+The report figures and the report bundle are made from these results by
+``t1t2.report`` and the scripts in ``report/``.
 """
 
 from __future__ import annotations
@@ -44,10 +47,10 @@ from .metrics import HIGHER_IS_BETTER, METRICS, slice_metrics
 INPUT_REP = 0
 MASK_KIND = "equi"
 ALIGNED = "acs"
-R_VALUES = (4, 8)
+R_VALUES = (4, 8, 12)                # the final runs; enters the cache fingerprint (run_split)
 PAIR_SEED = 1234                     # wrong-subject pairing (E4), the same on val and test
 SHIFTS_PX = (0, 0.5, 1, 2, 3, 4)
-NEG_SHIFTS_PX = (-0.5, -1, -2)       # added later; run after the settings above, so cached rows stay valid
+NEG_SHIFTS_PX = (-0.5, -1, -2)       # appended after the settings above, so caches made before them stay valid
 ROTATIONS_DEG = (1, 2, 4)
 NEIGHBOURS = (1, -1)                 # T1 of slice s+1, s-1
 METHODS = ("zero_filled", "fista_tv", "modl_t2", "modl_t1", "full_single_rep")
@@ -61,7 +64,7 @@ SETTING_LABELS = {"aligned_avg": "normal: ACS-aligned, averaged T1",
                   "single_rep": "trained on averaged T1, tested with single-rep T1"}
 SLICE_COLUMNS = (modl.CSV_COLUMNS[:7] + ["experiment", "setting", "size", "t1_from"]
                  + modl.CSV_COLUMNS[7:])
-COLORS = {4: "#2a78d6", 8: "#eb6834", 6: "#1baf7a", 10: "#6250d6"}   # one fixed colour per R
+COLORS = {4: "#2a78d6", 8: "#eb6834", 12: "#1baf7a", 6: "#6250d6", 10: "#8a8a8a"}   # one fixed colour per R
 FLAG_COLOR = "#c8265e"               # subjects whose T1 gain is <= 0
 EXAMPLE_SLICES = (6, 12)             # figure (a) picks its slice among these (inclusive, 0-based)
 N_BOOT, BOOT_SEED = 2000, 1234       # bootstrap 95% CI of a mean over subjects
@@ -127,6 +130,8 @@ class Variant:
 
 
 def variants() -> list[Variant]:
+    """Every T1 setting given to the T1 model, in a fixed order. New settings are
+    only ever appended (the order and values enter the evaluation cache)."""
     v = [Variant("E1", "aligned_avg")]
     v += [Variant("E3", f"shift_{ax}", float(s)) for ax in ("fe", "pe") for s in SHIFTS_PX]
     v += [Variant("E3", "rotate", float(d)) for d in ROTATIONS_DEG]
@@ -175,6 +180,7 @@ def guide_for(v: Variant, sub: dict, donor: dict | None = None):
 # --------------------------------------------------------------------------
 @dataclass
 class Model:
+    """A frozen run: the network, its saved ``modl.Cfg`` and a summary (``info``)."""
     net: modl.UnrolledNet
     cfg: modl.Cfg
     info: dict
@@ -213,6 +219,7 @@ def load_models(run_root, device, R_values=R_VALUES, seed: int = 0) -> dict:
 
 
 def models_table(models: dict) -> pd.DataFrame:
+    """One row per loaded run: name, method, R, best epoch, learned lambda, parameters."""
     return pd.DataFrame([m.info for m in models.values()]).drop(columns=["file_bytes", "file_mtime"])
 
 
@@ -401,6 +408,7 @@ def read_cache(cache_dir) -> pd.DataFrame:
 
 
 def read_rows(path) -> pd.DataFrame:
+    """One cached subject's per-slice rows (scan IDs kept as strings)."""
     return pd.read_csv(path, dtype={"scan_id": str, "t1_from": str})
 
 
@@ -443,6 +451,7 @@ def classical_rows(metrics_dir, split: str, subjects, refs=("target",), R_values
 
 
 def fista_instructions(split: str) -> str:
+    """What to run in notebook 03 when FISTA-TV rows for ``split`` are missing."""
     splits = '["val"]' if split == "val" else '["val", "test"]'
     return f"""How to produce the missing FISTA-TV rows (no retuning):
   1. Open notebooks/03_classical_baselines.ipynb fresh from GitHub, on a GPU runtime (T4).
@@ -797,11 +806,11 @@ def save_poster_panels(exm: dict, out_dir, pick: dict | None = None, zoom: int =
         panels[f"err_{k}"] = (np.abs(im[k] - tgt) * hm, "magma", 0.0, emax)
     panels["err_diff"] = (sc["diff"], "RdBu", -dmax, dmax)
 
-    def rgb(a, cmap, lo, hi):
+    def rgb(a, cmap, lo, hi):            # array -> uint8 RGB on a fixed display range
         x = np.clip((np.asarray(a, dtype=np.float64) - lo) / (hi - lo), 0, 1)
         return (colormaps[cmap](x)[..., :3] * 255).round().astype(np.uint8)
 
-    def write(name, img):
+    def write(name, img):                # one PNG, each pixel repeated ``scale`` times
         if scale > 1:
             img = np.repeat(np.repeat(img, scale, axis=0), scale, axis=1)
         plt.imsave(out_dir / f"{name}.png", img)

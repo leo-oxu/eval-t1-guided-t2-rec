@@ -7,7 +7,7 @@ normalisation, masks, ACS-aligned T1 for val / test), and every score comes
 from ``evaluate.score``, so MoDL rows stack with notebook 03's
 ``metrics/classical_val.csv``.
 
-Model (Week 3-4 notebooks, maths unchanged):
+Model:
 
 * x0 = A^H y, then K times:  z = D(x, T1);  x = argmin ||A x - y||^2 + lam ||x - z||^2,
   solved with ``cg_iters`` steps of conjugate gradient started at z.
@@ -77,22 +77,27 @@ class Cfg:
 
     @property
     def tag(self) -> str:
+        """``t1_assisted`` or ``t2_only``."""
         return "t1_assisted" if self.use_t1 else "t2_only"
 
     @property
     def method(self) -> str:
+        """The ``method`` label of this model in the metric CSVs."""
         return "modl_t1" if self.use_t1 else "modl_t2"
 
     @property
     def run_name(self) -> str:
+        """Checkpoint folder name, e.g. ``t1_assisted_R8_s0`` (``runs/<run_name>/``)."""
         return f"{self.tag}_R{self.R:g}_s{self.seed}"
 
     @property
     def guide_ch(self) -> int:
+        """Number of guide (T1) input channels of the denoiser."""
         return 1 if self.use_t1 else 0
 
 
 def seed_everything(seed: int) -> None:
+    """Seed Python, NumPy and PyTorch (CPU and CUDA)."""
     import random
     random.seed(seed)
     np.random.seed(seed)
@@ -284,6 +289,7 @@ class Denoiser(nn.Module):
         self.out = nn.Conv2d(base, 2, 1)
 
     def forward(self, x, guide=None):
+        """x [B, H, W] complex, guide [B, g, H, W] or None -> x + residual, [B, H, W] complex."""
         h = torch.stack([x.real, x.imag], dim=1)
         if guide is not None:
             h = torch.cat([h, guide], dim=1)
@@ -297,6 +303,8 @@ class Denoiser(nn.Module):
 
 
 class UnrolledNet(nn.Module):
+    """MoDL: K unrolls of (shared denoiser, CG data consistency) with a learned lambda."""
+
     def __init__(self, K=5, cg_iters=6, lam_init=0.05, guide_ch=0, base=32, use_ckpt=False):
         super().__init__()
         self.K, self.cg_iters, self.use_ckpt = K, cg_iters, use_ckpt
@@ -307,6 +315,7 @@ class UnrolledNet(nn.Module):
 
     @property
     def lam(self) -> torch.Tensor:
+        """The data-consistency weight lambda = exp(log_lam)."""
         return self.log_lam.exp()
 
     def _step(self, x, x0, maps, mask, guide):
@@ -329,10 +338,12 @@ class UnrolledNet(nn.Module):
 
 
 def build_net(cfg: Cfg) -> UnrolledNet:
+    """The network described by ``cfg`` (untrained)."""
     return UnrolledNet(cfg.K, cfg.cg_iters, cfg.lam_init, cfg.guide_ch, cfg.base, cfg.use_ckpt)
 
 
 def count_params(net: nn.Module) -> int:
+    """Number of trainable parameters."""
     return sum(p.numel() for p in net.parameters() if p.requires_grad)
 
 

@@ -43,10 +43,13 @@ def tiny(**kw):
     return modl.Cfg(**{**base, **kw})
 
 
-def test_model_size_matches_week3_notebooks():
+def test_model_size_and_run_names_match_the_report():
     assert modl.count_params(modl.build_net(modl.Cfg())) == 467_555
     assert modl.count_params(modl.build_net(modl.Cfg(use_t1=True))) == 467_843
     assert modl.Cfg().run_name == "t2_only_R6_s0" and modl.Cfg(use_t1=True).method == "modl_t1"
+    # the checkpoint folders of the six report runs (runs/<run_name>/ on Drive)
+    names = {modl.Cfg(use_t1=t, R=R).run_name for t in (False, True) for R in (4, 8, 12)}
+    assert names == {f"{tag}_R{R}_s0" for tag in ("t2_only", "t1_assisted") for R in (4, 8, 12)}
 
 
 def test_train_item_matches_evaluate(root):

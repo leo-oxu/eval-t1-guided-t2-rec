@@ -1,4 +1,4 @@
-"""Checks of the Week 2 code: forward model, FISTA-TV, metrics, evaluation protocol.
+"""Checks of the classical baselines (notebook 03): forward model, FISTA-TV, metrics, evaluation protocol.
 
 Run from the repo root:  python -m pytest tests -q
 """

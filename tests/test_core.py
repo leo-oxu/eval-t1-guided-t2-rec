@@ -32,7 +32,7 @@ def test_fft_roundtrip_and_parseval():
 def test_masks():
     pe = np.zeros(256, bool)
     pe[30:225] = True
-    for R in masks.R_VALUES:
+    for R in sorted({*masks.R_VALUES, 6, 10}):                  # the report's R and two others
         eq = masks.equispaced_mask(pe, R)
         rd = masks.random_mask(pe, R, seed=0)
         acs = masks.acs_mask(256)
